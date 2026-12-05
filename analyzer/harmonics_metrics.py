@@ -272,6 +272,8 @@ def compute_harmonic_summary(
     counts = Counter(chords)
     probs = np.array([c / n for c in counts.values()], dtype=np.float64)
     harmonic_entropy = float(-np.sum(probs * np.log2(np.clip(probs, 1e-12, 1.0))))
+    if abs(harmonic_entropy) < 1e-12:
+        harmonic_entropy = 0.0
 
     # 3. Harmonic Rhythm (拍あたりのコード変化率)
     changes = sum(1 for i in range(1, n) if chords[i] != chords[i - 1])

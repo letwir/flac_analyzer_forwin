@@ -39,7 +39,7 @@ def _build_chord_templates() -> np.ndarray:
 CHORD_TEMPLATES: np.ndarray = _build_chord_templates()
 
 
-def _build_transition_log_matrix(self_prob: float = 0.72) -> np.ndarray:
+def _build_transition_log_matrix(self_prob: float = 0.42) -> np.ndarray:
     """HMM 用 24x24 対数遷移行列（自己遷移高め + 五度圏・平行調を優先）。"""
     n = len(CHORD_NAMES)
     trans = np.full((n, n), 1.0, dtype=np.float64)
@@ -98,8 +98,8 @@ def chord_to_roman(chord: str, key_root: str, mode: str) -> str:
 
 def viterbi_decode_chords(
     beat_chroma: np.ndarray,
-    self_prob: float = 0.72,
-    emission_temp: float = 6.0,
+    self_prob: float = 0.42,
+    emission_temp: float = 20.0,
 ) -> tuple[list[str], list[float]]:
     """
     ビート同期クロマ (12 x B) から HMM/Viterbi でコード列と信頼度を推定する。
@@ -124,7 +124,7 @@ def viterbi_decode_chords(
 
     log_trans = (
         TRANSITION_LOG_MAT
-        if abs(self_prob - 0.72) < 1e-9
+        if abs(self_prob - 0.42) < 1e-9
         else _build_transition_log_matrix(self_prob=self_prob)
     )
 
@@ -264,7 +264,7 @@ def extract_beat_chord_sequence(
     beat_frames: np.ndarray,
     sr: int,
     hop_length: int = 512,
-    self_prob: float = 0.72,
+    self_prob: float = 0.42,
     window_beats: int = 16,
     min_key_beats: int = 8,
 ) -> tuple[list[dict[str, Any]], np.ndarray]:
