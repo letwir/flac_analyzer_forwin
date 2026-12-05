@@ -233,3 +233,77 @@
   - [x] SQLite一括登録・claim順序・ageing、3種ワークロードの純粋ポリシー、Join後cleanup、ビルドをローカルで確認する。
   - [ ] 実ホストでCUE複数曲・長尺単曲・短尺単曲を流し、待ち行列の進行、CPU枝数、VRAM回復を確認する（push後に継続）。
   - 要件: `docs/workload_scheduler_requirements.lrf`
+
+---
+
+## v2.1 和声情報量・楽曲構造・ソロ検出ロードマップ (`goal:v2.1-harmonics`)
+
+**大目標:** ビート同期コード進行と IDyOM 型和声情報量（Local / Prior / 統合）、楽曲構造（メロ・サビ境界）、ソロ区間検出、および 6次元 Tonnetz 時系列を実装し、PostgreSQL の新カラム `raw.library_flac.harmonics` (JSONB, デフォルト `NULL`) と FLAC VorbisComment タグへ統合する。全中目標の完了後に v2.1 未解析レコード（`WHERE harmonics IS NULL`）を対象に本番実行する。
+
+> **運用ルール:** 各中目標（H1〜H5）の完了ごとに、①単体テスト通過、②`llm-memory` への進捗・決定事項インジェスト、③`v2.1` ブランチへの `git push` および引継書（`docs/HANDOVER_v2.1_harmonics.md`）更新を行う。
+
+### H1 — ビート同期コード推定基盤 & 6D Tonnetz 時系列 (`goal:h1-beat-chord-base`)
+
+中目標: 和声・構造解析の共通土台となる「ビート同期クロマ＋HMM/Viterbi スムージング済みコード列」と、既存 `features` JSON 向けの 6次元 Tonnetz 時系列 (`seq_6d`) を確立する。
+
+- [ ] **H1-I1 【Feat】`TonnetzFeatures.seq_6d`（6×32）の追加**
+  - `analyzer/types_features.py` の `TonnetzFeatures` に `seq_6d: list[list[float]]` を追加（既存 `seq` 1Dノルムは後方互換維持）。
+  - `analyzer/librosa_tonal.py` の `extract_tonnetz` で 6次元時系列を 32フレーム補間して格納する。
+- [ ] **H1-I2 【Feat】ビート同期コード推定（HMM/Viterbi スムージング）モジュールの実装**
+  - `other` + `bass` ステム（無ければ `mix`）のビート同期クロマから、24コード（Maj/Min）＋拡張候補を HMM/Viterbi で平滑化推定する。
+  - 各拍の `beat`, `time_sec`, `chord`, `roman`（ディグリー）, `local_key`, `conf` を出力する純粋関数を実装する。
+- [ ] **H1-I3 【Test】`testFLAC/` 音源を用いた精度・安定性スモークテスト**
+  - チャタリング抑制・ディグリー変換の妥当性を `pytest` で検証する。
+- [ ] **H1-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+
+### H2 — 和声情報量（IDyOM）& 和声複雑度指標群 (`goal:h2-harmonic-metrics`)
+
+中目標: ビート同期コード列から、IDyOM 型（Local + Prior 統合）の Harmonic Surprise および採用済みの全和声指標を算出する。
+
+- [ ] **H2-I1 【Feat】IDyOM 型 Harmonic Surprise & Uncertainty の実装**
+  - 曲内逐次モデル（Local / STM: n-gram + スムージング）と事前コーパスモデル（Prior / LTM: 音楽理論・ポップス遷移確率）の両方、および幾何平均による IDyOM 統合値を各拍・曲全体で算出する。
+  - 副産物として予測エントロピー（`harmonic_uncertainty`）および `surprise_std`, `surprise_max`, `surprise_contrast` を算出する。
+- [ ] **H2-I2 【Feat】和声構造・調性指標群の実装**
+  - `harmonic_entropy`, `harmonic_rhythm`, `modal_mixture_rate`, `modulation_density`, `loop_coverage`, `chord_vocabulary`（ユニーク数 / TTR）。
+  - 機能和声バランス（`tonic_ratio`, `subdominant_ratio`, `dominant_ratio`, `authentic_cadence_rate`, `deceptive_cadence_rate`）。
+  - Tonal Tension（Tonnetz 距離に基づく `tonal_tension` / `tonal_momentum` の拍別・曲平均）。
+- [ ] **H2-I3 【Test】合成コード進行（4コードループ / 転調 / 借用和音 / ランダム）での単体テスト**
+  - 理論通りの大小関係（例：ループ曲は Surprise 低・Loop Coverage 高）を検証する。
+- [ ] **H2-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+
+### H3 — 楽曲構造（メロ・サビ境界）& ソロ区間検出 (`goal:h3-structure-solo`)
+
+中目標: 既存 `structure_ssm.py` を拡張してメロ・サビ切り替わりタイミングを抽出し、Demucs ステムを活用してソロパート区間を検出する。
+
+- [ ] **H3-I1 【Feat】ビート同期 SSM によるメロ・サビ境界・セクションラベル推定**
+  - `Chroma + MFCC + RMS` のビート同期 SSM と Novelty ピークから境界（`beat`, `time_sec`, `frame`）を抽出する。
+  - 区間クラスタリング＋エネルギー＋`vocals` 有無で `intro` / `verse` / `chorus` / `outro` をラベル付けし、メロ vs サビの Surprise 差も算出可能にする。
+- [ ] **H3-I2 【Feat】Demucs ステム連動ソロパート区間検出**
+  - ボーカル曲判定 → `intro`/`outro` 以外の `vocals` 無音区間（間奏）抽出 → 特定楽器ステム（`other`/`guitar`/`piano`/`bass`/`drums`）の突出度から `solos`（`start_beat`, `end_beat`, `start_sec`, `end_sec`, `lead_stem`, `prominence`）を出力する。
+- [ ] **H3-I3 【Test】構造・ソロ検出の単体テストおよび `testFLAC/` 検証**
+- [ ] **H3-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+
+### H4 — 旋律情報量（Melodic IC）& 声部進行代理指標（Voice Leading） (`goal:h4-melodic-voice`)
+
+中目標: `vocals` / `bass` ステムの F0 と Tonnetz を用いて、旋律の予測困難性と外声部の独立性を算出する。
+
+- [ ] **H4-I1 【Feat】`vocals` F0 ノート離散化 & `melodic_ic` 算出**
+  - YIN F0 を半音階量子化＋ノートセグメンテーション（ビブラート・無音除去）し、音程差（インターバル）の自己情報量を算出する（インスト曲は `null`）。
+- [ ] **H4-I2 【Feat】`voice_leading_proxy` 算出**
+  - `vocals` F0 × `bass` F0 の反行/平行/斜行率、およびコード間クロマ/Tonnetz 移動量から声部独立性・滑らかさの代理指標を算出する。
+- [ ] **H4-I3 【Test】旋律・声部指標の単体テスト**
+- [ ] **H4-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+
+### H5 — DB スキーマ（`harmonics` カラム）・Ingester・FLAC Tagger 統合 (`goal:h5-db-tag-integration`)
+
+中目標: PostgreSQL への `harmonics JSONB` カラム追加、取り込み処理、FLAC タグ焼き込み、および v2.1 未解析レコード再解析フローを完成させる。
+
+- [ ] **H5-I1 【SQL】マイグレーション SQL（`sql/migration_v2_1_harmonics.sql`）作成**
+  - `raw.library_flac` と `raw.library_flac_history` へ `harmonics JSONB DEFAULT NULL` を追加し、履歴トリガー `archive_library_flac_history()` に `harmonics` 差分判定を追加する。
+  - `WHERE harmonics IS NULL` で未解析レコードを抽出する運用クエリを整備する。
+- [ ] **H5-I2 【Feat】`ingester.py` / パイプラインの `harmonics` JSONB 保存対応**
+  - `schema_version: "1.0"`, `summary`, `beat_chords`, `sections`, `solos` を `raw.library_flac.harmonics` へ UPSERT する。
+- [ ] **H5-I3 【Feat】`flac_tagger.py` の VorbisComment タグ焼き込み対応**
+  - `HARMONIC_SURPRISE`（IDyOM統合値）、`HARMONIC_ENTROPY`、`HARMONIC_RHYTHM`、`MODAL_MIXTURE_RATE`、`MODULATION_DENSITY`、`LOOP_COVERAGE`、`TONAL_TENSION`、`MELODIC_IC`、`VOICE_LEADING` 等を既存 Idempotent UPSERT に組み込む。
+- [ ] **H5-I4 【Test】End-to-End 統合テスト（解析 → DB保存 → タグ焼き込み → 冪等性確認）**
+- [ ] **H5-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
