@@ -275,13 +275,13 @@
 
 中目標: 既存 `structure_ssm.py` を拡張してメロ・サビ切り替わりタイミングを抽出し、Demucs ステムを活用してソロパート区間を検出する。
 
-- [ ] **H3-I1 【Feat】ビート同期 SSM によるメロ・サビ境界・セクションラベル推定**
+- [x] **H3-I1 【Feat】ビート同期 SSM によるメロ・サビ境界・セクションラベル推定**
   - `Chroma + MFCC + RMS` のビート同期 SSM と Novelty ピークから境界（`beat`, `time_sec`, `frame`）を抽出する。
   - 区間クラスタリング＋エネルギー＋`vocals` 有無で `intro` / `verse` / `chorus` / `outro` をラベル付けし、メロ vs サビの Surprise 差も算出可能にする。
-- [ ] **H3-I2 【Feat】Demucs ステム連動ソロパート区間検出**
+- [x] **H3-I2 【Feat】Demucs ステム連動ソロパート区間検出**
   - ボーカル曲判定 → `intro`/`outro` 以外の `vocals` 無音区間（間奏）抽出 → 特定楽器ステム（`other`/`guitar`/`piano`/`bass`/`drums`）の突出度から `solos`（`start_beat`, `end_beat`, `start_sec`, `end_sec`, `lead_stem`, `prominence`）を出力する。
-- [ ] **H3-I3 【Test】構造・ソロ検出の単体テストおよび `testFLAC/` 検証**
-- [ ] **H3-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+- [x] **H3-I3 【Test】構造・ソロ検出の単体テストおよび `testFLAC/` 検証**
+- [x] **H3-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
 
 ### H4 — 旋律情報量（Melodic IC）& 声部進行代理指標（Voice Leading） (`goal:h4-melodic-voice`)
 
