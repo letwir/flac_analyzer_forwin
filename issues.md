@@ -260,16 +260,16 @@
 
 中目標: ビート同期コード列から、IDyOM 型（Local + Prior 統合）の Harmonic Surprise および採用済みの全和声指標を算出する。
 
-- [ ] **H2-I1 【Feat】IDyOM 型 Harmonic Surprise & Uncertainty の実装**
+- [x] **H2-I1 【Feat】IDyOM 型 Harmonic Surprise & Uncertainty の実装**
   - 曲内逐次モデル（Local / STM: n-gram + スムージング）と事前コーパスモデル（Prior / LTM: 音楽理論・ポップス遷移確率）の両方、および幾何平均による IDyOM 統合値を各拍・曲全体で算出する。
   - 副産物として予測エントロピー（`harmonic_uncertainty`）および `surprise_std`, `surprise_max`, `surprise_contrast` を算出する。
-- [ ] **H2-I2 【Feat】和声構造・調性指標群の実装**
+- [x] **H2-I2 【Feat】和声構造・調性指標群の実装**
   - `harmonic_entropy`, `harmonic_rhythm`, `modal_mixture_rate`, `modulation_density`, `loop_coverage`, `chord_vocabulary`（ユニーク数 / TTR）。
   - 機能和声バランス（`tonic_ratio`, `subdominant_ratio`, `dominant_ratio`, `authentic_cadence_rate`, `deceptive_cadence_rate`）。
   - Tonal Tension（Tonnetz 距離に基づく `tonal_tension` / `tonal_momentum` の拍別・曲平均）。
-- [ ] **H2-I3 【Test】合成コード進行（4コードループ / 転調 / 借用和音 / ランダム）での単体テスト**
+- [x] **H2-I3 【Test】合成コード進行（4コードループ / 転調 / 借用和音 / ランダム）での単体テスト**
   - 理論通りの大小関係（例：ループ曲は Surprise 低・Loop Coverage 高）を検証する。
-- [ ] **H2-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+- [x] **H2-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
 
 ### H3 — 楽曲構造（メロ・サビ境界）& ソロ区間検出 (`goal:h3-structure-solo`)
 
