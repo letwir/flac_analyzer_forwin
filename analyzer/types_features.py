@@ -51,6 +51,7 @@ class TonnetzFeatures:
     std: list[float]
     delta_mean: list[float]
     seq: list[float]
+    seq_6d: list[list[float]] = field(default_factory=list)
 
 
 @dataclass

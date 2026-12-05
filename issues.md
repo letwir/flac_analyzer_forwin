@@ -246,15 +246,15 @@
 
 中目標: 和声・構造解析の共通土台となる「ビート同期クロマ＋HMM/Viterbi スムージング済みコード列」と、既存 `features` JSON 向けの 6次元 Tonnetz 時系列 (`seq_6d`) を確立する。
 
-- [ ] **H1-I1 【Feat】`TonnetzFeatures.seq_6d`（6×32）の追加**
+- [x] **H1-I1 【Feat】`TonnetzFeatures.seq_6d`（6×32）の追加**
   - `analyzer/types_features.py` の `TonnetzFeatures` に `seq_6d: list[list[float]]` を追加（既存 `seq` 1Dノルムは後方互換維持）。
   - `analyzer/librosa_tonal.py` の `extract_tonnetz` で 6次元時系列を 32フレーム補間して格納する。
-- [ ] **H1-I2 【Feat】ビート同期コード推定（HMM/Viterbi スムージング）モジュールの実装**
+- [x] **H1-I2 【Feat】ビート同期コード推定（HMM/Viterbi スムージング）モジュールの実装**
   - `other` + `bass` ステム（無ければ `mix`）のビート同期クロマから、24コード（Maj/Min）＋拡張候補を HMM/Viterbi で平滑化推定する。
   - 各拍の `beat`, `time_sec`, `chord`, `roman`（ディグリー）, `local_key`, `conf` を出力する純粋関数を実装する。
-- [ ] **H1-I3 【Test】`testFLAC/` 音源を用いた精度・安定性スモークテスト**
+- [x] **H1-I3 【Test】`testFLAC/` 音源を用いた精度・安定性スモークテスト**
   - チャタリング抑制・ディグリー変換の妥当性を `pytest` で検証する。
-- [ ] **H1-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+- [x] **H1-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
 
 ### H2 — 和声情報量（IDyOM）& 和声複雑度指標群 (`goal:h2-harmonic-metrics`)
 

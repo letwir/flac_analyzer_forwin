@@ -83,11 +83,18 @@ def extract_tonnetz(ctx: AudioContext) -> TonnetzFeatures:
     tonnetz_norm = np.linalg.norm(safe_tonnetz, axis=0)
     seq = _resample_to_fixed_frames(tonnetz_norm, FIXED_SEQ_FRAMES)
 
+    # 6D seq (6 x FIXED_SEQ_FRAMES の未圧縮座標時系列)
+    seq_6d: list[list[float]] = [
+        _resample_to_fixed_frames(safe_tonnetz[i], FIXED_SEQ_FRAMES)
+        for i in range(safe_tonnetz.shape[0])
+    ]
+
     return TonnetzFeatures(
         mean=means,
         std=stds,
         delta_mean=delta_means,
         seq=seq,
+        seq_6d=seq_6d,
     )
 
 
