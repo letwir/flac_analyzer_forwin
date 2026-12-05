@@ -287,12 +287,12 @@
 
 中目標: `vocals` / `bass` ステムの F0 と Tonnetz を用いて、旋律の予測困難性と外声部の独立性を算出する。
 
-- [ ] **H4-I1 【Feat】`vocals` F0 ノート離散化 & `melodic_ic` 算出**
+- [x] **H4-I1 【Feat】`vocals` F0 ノート離散化 & `melodic_ic` 算出**
   - YIN F0 を半音階量子化＋ノートセグメンテーション（ビブラート・無音除去）し、音程差（インターバル）の自己情報量を算出する（インスト曲は `null`）。
-- [ ] **H4-I2 【Feat】`voice_leading_proxy` 算出**
+- [x] **H4-I2 【Feat】`voice_leading_proxy` 算出**
   - `vocals` F0 × `bass` F0 の反行/平行/斜行率、およびコード間クロマ/Tonnetz 移動量から声部独立性・滑らかさの代理指標を算出する。
-- [ ] **H4-I3 【Test】旋律・声部指標の単体テスト**
-- [ ] **H4-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+- [x] **H4-I3 【Test】旋律・声部指標の単体テスト**
+- [x] **H4-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
 
 ### H5 — DB スキーマ（`harmonics` カラム）・Ingester・FLAC Tagger 統合 (`goal:h5-db-tag-integration`)
 
