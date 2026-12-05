@@ -3,7 +3,7 @@
 - **対象ブランチ:** `v2.1`
 - **親計画:** [issues.md](../issues.md)（`## v2.1 和声情報量・楽曲構造・ソロ検出ロードマップ`）
 - **最終更新:** 2026-12-05
-- **現在ステータス:** H4 完了（次は **H5: DB スキーマ（`harmonics`）・`ingester.py`・`flac_tagger.py` 統合** から着手）
+- **現在ステータス:** **H1〜H5 全中目標完了**（全14件の単体・E2E テスト通過済み。GitHub push のみ `GH007` メール設定解消後に実行）
 
 ---
 
@@ -107,7 +107,7 @@
 - [x] **H2:** 和声情報量（IDyOM）& 和声複雑度指標群
 - [x] **H3:** 楽曲構造（メロ・サビ境界）& ソロ区間検出
 - [x] **H4:** 旋律情報量（Melodic IC）& 声部進行代理指標（Voice Leading）
-- [ ] **H5:** DB スキーマ（`harmonics`）・`ingester.py`・`flac_tagger.py` 統合
+- [x] **H5:** DB スキーマ（`harmonics`）・`ingester.py`・`flac_tagger.py` 統合
 
 ---
 

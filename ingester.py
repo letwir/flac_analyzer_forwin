@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--json-path", required=True)
     parser.add_argument("--predictions-json-path", required=False, default="")
     parser.add_argument("--tensor-json-path", required=False, default="")
+    parser.add_argument("--harmonics-json-path", required=False, default="")
     parser.add_argument("--track-hash", required=True)
     parser.add_argument("--track-number", type=int, default=0)
     parser.add_argument("--title", type=str, default="")
@@ -52,6 +53,7 @@ def main():
     parser.add_argument("--json-path", required=True)
     parser.add_argument("--predictions-json-path", required=False, default="")
     parser.add_argument("--tensor-json-path", required=False, default="")
+    parser.add_argument("--harmonics-json-path", required=False, default="")
     parser.add_argument("--track-hash", required=True)
     parser.add_argument("--track-number", type=int, default=0)
     parser.add_argument("--title", type=str, default="")
@@ -93,6 +95,14 @@ def main():
     features = json_data.get("features", {})
     if not features:
         logging.warning("JSON内に特徴量データが含まれておりませんわ。")
+
+    harmonics = json_data.get("harmonics", None)
+    if args.harmonics_json_path and os.path.exists(args.harmonics_json_path):
+        try:
+            with open(args.harmonics_json_path, "r", encoding="utf-8") as f:
+                harmonics = json.load(f)
+        except Exception as e:
+            logging.warning(f"harmonics JSON ({args.harmonics_json_path}) の読み込みに失敗いたしましたわ: {e}")
 
     predictions = {}
     if args.predictions_json_path and os.path.exists(args.predictions_json_path):
@@ -179,9 +189,9 @@ def main():
         
         query = """
             INSERT INTO raw.library_flac (
-                audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, analyzed_at
+                audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, harmonics, analyzed_at
             ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP
             )
             ON CONFLICT (audio_hash) DO UPDATE SET
                 filepath = EXCLUDED.filepath,
@@ -194,6 +204,7 @@ def main():
                 meta = EXCLUDED.meta,
                 features = EXCLUDED.features,
                 predictions = EXCLUDED.predictions,
+                harmonics = COALESCE(EXCLUDED.harmonics, raw.library_flac.harmonics),
                 analyzed_at = EXCLUDED.analyzed_at;
         """
         
@@ -211,7 +222,8 @@ def main():
             title,
             psycopg2.extras.Json(meta),
             psycopg2.extras.Json(features),
-            psycopg2.extras.Json(predictions)
+            psycopg2.extras.Json(predictions),
+            psycopg2.extras.Json(harmonics) if harmonics is not None else None
         ))
         
         conn.commit()

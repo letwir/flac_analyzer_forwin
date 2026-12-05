@@ -197,7 +197,42 @@ def parse_tags_from_meta_dict(meta: dict, prefix: str = "") -> dict[str, str]:
 
     return tags
 
-def build_flac_tags(librosa_data: dict, essentia_data: dict, tensor_data: dict, prefix: str = "") -> dict[str, str]:
+def build_harmonics_tags(harmonics_data: dict | None, prefix: str = "") -> dict[str, str]:
+    """v2.1 harmonics JSONB の summary から曲全体の代表 VorbisComment タグ辞書を生成しますわ。"""
+    if not isinstance(harmonics_data, dict):
+        return {}
+    summary = harmonics_data.get("summary", harmonics_data)
+    if not isinstance(summary, dict):
+        return {}
+
+    p = f"{prefix}_" if prefix else ""
+    mapping = [
+        ("harmonic_surprise_idyom", "HARMONIC_SURPRISE"),
+        ("harmonic_surprise_std", "HARMONIC_SURPRISE_STD"),
+        ("harmonic_entropy", "HARMONIC_ENTROPY"),
+        ("harmonic_rhythm", "HARMONIC_RHYTHM"),
+        ("modal_mixture_rate", "MODAL_MIXTURE_RATE"),
+        ("modulation_density", "MODULATION_DENSITY"),
+        ("loop_coverage", "LOOP_COVERAGE"),
+        ("tonal_tension_mean", "TONAL_TENSION"),
+        ("melodic_ic", "MELODIC_IC"),
+        ("voice_leading_proxy", "VOICE_LEADING"),
+    ]
+    tags: dict[str, str] = {}
+    for src_key, tag_name in mapping:
+        val = summary.get(src_key)
+        if val is not None:
+            tags[f"{p}{tag_name}"] = _safe_float_str(val)
+    return tags
+
+
+def build_flac_tags(
+    librosa_data: dict,
+    essentia_data: dict,
+    tensor_data: dict,
+    prefix: str = "",
+    harmonics_data: dict | None = None,
+) -> dict[str, str]:
     def unwrap(data: dict, key: str) -> dict:
         if not isinstance(data, dict):
             raise ValueError(f"{key} input must be an object")
@@ -228,6 +263,11 @@ def build_flac_tags(librosa_data: dict, essentia_data: dict, tensor_data: dict, 
         tags.update(_build_single_stem_tags(
             stem_map(lib_stems, stem), {}, stem_map(ten_stems, stem), stem_prefix
         ))
+
+    resolved_harmonics = harmonics_data if harmonics_data is not None else librosa_data.get("harmonics")
+    if isinstance(resolved_harmonics, dict):
+        tags.update(build_harmonics_tags(resolved_harmonics, prefix=prefix))
+
     return tags
 
 

@@ -298,12 +298,12 @@
 
 中目標: PostgreSQL への `harmonics JSONB` カラム追加、取り込み処理、FLAC タグ焼き込み、および v2.1 未解析レコード再解析フローを完成させる。
 
-- [ ] **H5-I1 【SQL】マイグレーション SQL（`sql/migration_v2_1_harmonics.sql`）作成**
+- [x] **H5-I1 【SQL】マイグレーション SQL（`sql/migration_v2_1_harmonics.sql`）作成**
   - `raw.library_flac` と `raw.library_flac_history` へ `harmonics JSONB DEFAULT NULL` を追加し、履歴トリガー `archive_library_flac_history()` に `harmonics` 差分判定を追加する。
   - `WHERE harmonics IS NULL` で未解析レコードを抽出する運用クエリを整備する。
-- [ ] **H5-I2 【Feat】`ingester.py` / パイプラインの `harmonics` JSONB 保存対応**
+- [x] **H5-I2 【Feat】`ingester.py` / パイプラインの `harmonics` JSONB 保存対応**
   - `schema_version: "1.0"`, `summary`, `beat_chords`, `sections`, `solos` を `raw.library_flac.harmonics` へ UPSERT する。
-- [ ] **H5-I3 【Feat】`flac_tagger.py` の VorbisComment タグ焼き込み対応**
+- [x] **H5-I3 【Feat】`flac_tagger.py` の VorbisComment タグ焼き込み対応**
   - `HARMONIC_SURPRISE`（IDyOM統合値）、`HARMONIC_ENTROPY`、`HARMONIC_RHYTHM`、`MODAL_MIXTURE_RATE`、`MODULATION_DENSITY`、`LOOP_COVERAGE`、`TONAL_TENSION`、`MELODIC_IC`、`VOICE_LEADING` 等を既存 Idempotent UPSERT に組み込む。
-- [ ] **H5-I4 【Test】End-to-End 統合テスト（解析 → DB保存 → タグ焼き込み → 冪等性確認）**
-- [ ] **H5-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+- [x] **H5-I4 【Test】End-to-End 統合テスト（解析 → DB保存 → タグ焼き込み → 冪等性確認）**
+- [x] **H5-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
