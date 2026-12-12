@@ -31,7 +31,7 @@ try {
     if (-not $CheckOnly) { Assert-Stopped }
     Push-Location $root
     try {
-        & $python -B -m unittest test_flac_tagger test_fix_empty_json
+        & $python -B -m unittest test/test_flac_tagger.py test/test_fix_empty_json.py
         if ($LASTEXITCODE -ne 0) { throw 'FLAC tagger tests failed.' }
         Push-Location (Join-Path $root 'orchestrator')
         try {
