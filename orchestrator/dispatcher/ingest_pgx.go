@@ -275,7 +275,7 @@ func (d *Dispatcher) processIngestPayloadComplex(payload IngestPayload) {
 				_ = d.saveToSQLiteDLQ(payload.TrackHash, payload.Task, filepath.Base(payload.Task.FlacPath), payload.LibrosaJSON, payload.TensorJSON, payload.EssentiaJSON, payload.HarmonicsJSON)
 			}
 			d.db.UpdateStatus(payload.Task.FlacPath, payload.Task.TrackNumber, state.StatusFailed, fmt.Sprintf("Panic in IngestWorker: %v", r))
-			metrics.AnalyzerTasksTotal.WithLabelValues("error").Inc()
+			d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeError)
 		}
 	}()
 
@@ -306,25 +306,25 @@ func (d *Dispatcher) processIngestPayloadComplex(payload IngestPayload) {
 		if ingestRes.Conflict {
 			d.LogWarn("[IngestWorker] PostgreSQL write conflict (%s); retrying %s (Track %d)", ingestRes.ErrorMessage, task.FlacPath, task.TrackNumber)
 			d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailedMaybeRetry, ingestRes.ErrorMessage)
-			metrics.AnalyzerTasksTotal.WithLabelValues("retry_pending").Inc()
+			d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeRetryPending)
 			return
 		}
 		d.LogError("[IngestWorker] DB and DLQ both failed for %s (Track %d): %s", task.FlacPath, task.TrackNumber, ingestRes.ErrorMessage)
 		d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailed, fmt.Sprintf("Ingestion failed: %s", ingestRes.ErrorMessage))
-		metrics.AnalyzerTasksTotal.WithLabelValues("error").Inc()
+		d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeError)
 		return
 	}
 
 	if ingestRes.SavedToDLQ {
 		d.LogWarn("[IngestWorker] DLQ fallback triggered for %s (Track %d). Preserved in send_failed.db.", task.FlacPath, task.TrackNumber)
 		d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailedMaybeRetry, "Saved to DLQ (send_failed.db)")
-		metrics.AnalyzerTasksTotal.WithLabelValues("retry_pending").Inc()
+		d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeRetryPending)
 		return
 	}
 
 	d.LogInfo("[IngestWorker] Successfully ingested into PostgreSQL: %q", taskQueueLabel(task))
 	d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusCompleted, "")
-	metrics.AnalyzerTasksTotal.WithLabelValues("success").Inc()
+	d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeSuccess)
 }
 
 // UpsertTrackDirectly は Go オーケストレーターから直接 PostgreSQL (raw.library_flac) へ UPSERT を敢行し、

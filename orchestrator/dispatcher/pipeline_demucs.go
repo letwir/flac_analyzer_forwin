@@ -307,11 +307,12 @@ func (d *Dispatcher) executeDemucsStage(
 		d.allocMutex.Lock()
 		arenaSet = d.arenaPool.GetWorkerArenaSet(id)
 		for {
-			availPhysMem, err := GetAvailableMemory()
-			if err != nil {
+			memInfo, err := d.observer().GetMemoryInfo()
+			if err != nil || memInfo == nil {
 				d.LogWarn("[W-%d] Memory check failed: %v", id, err)
 				break
 			}
+			availPhysMem := memInfo.AvailPhys
 			totalStemsNeeded := uint64(estimatedSize) * uint64(len(stems))
 			requiredMem := totalStemsNeeded + (2 * 1024 * 1024 * 1024)
 			if availPhysMem > requiredMem {

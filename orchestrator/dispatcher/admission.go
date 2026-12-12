@@ -364,7 +364,8 @@ func leaseFromPlan(token uint64, plan AdmissionPlan) AdmissionLease {
 
 func (d *Dispatcher) admissionPlanForTask(task TaskPayload) (taskAdmissionPlan, error) {
 	cfg := d.GetConfig()
-	memInfo, err := sysinfo.GetMemoryInfo()
+	obs := d.observer()
+	memInfo, err := obs.GetMemoryInfo()
 	if err != nil || memInfo == nil || memInfo.TotalPhys == 0 {
 		return taskAdmissionPlan{}, fmt.Errorf("memory observation unavailable")
 	}
@@ -391,7 +392,7 @@ func (d *Dispatcher) admissionPlanForTask(task TaskPayload) (taskAdmissionPlan, 
 		taskRAM, diskBytes = estimate.DiskModeRamBytes, estimate.DiskBytes
 	}
 
-	availDisk, diskKnown := availableTaskDisk(cfg, task)
+	availDisk, diskKnown := availableTaskDiskWithObserver(cfg, task, obs)
 	if (storageMode == StorageModeDisk || minAvailRAM == 0 && diskBytes > 0) && !diskKnown {
 		return taskAdmissionPlan{}, fmt.Errorf("disk observation unavailable")
 	}
@@ -399,8 +400,8 @@ func (d *Dispatcher) admissionPlanForTask(task TaskPayload) (taskAdmissionPlan, 
 		availDisk = math.MaxUint64
 	}
 
-	gpu := sysinfo.GetLatestGpuMetrics()
-	if err := validateSharedGPUMemoryObservation(gpu, time.Now()); err != nil {
+	gpu := obs.GetLatestGpuMetrics()
+	if err := validateSharedGPUMemoryObservation(gpu, d.now()); err != nil {
 		return taskAdmissionPlan{}, err
 	}
 	estimatedVRAM := gigabytesToBytes(cfg.EstimatedDemucsVramGB)
@@ -575,15 +576,16 @@ func (d *Dispatcher) tryReserveTaskAdmission(task TaskPayload) (AdmissionLease, 
 
 func (d *Dispatcher) recheckTaskAdmissionBeforeDispatch(task TaskPayload, lease AdmissionLease) error {
 	cfg := d.GetConfig()
-	memInfo, err := sysinfo.GetMemoryInfo()
+	obs := d.observer()
+	memInfo, err := obs.GetMemoryInfo()
 	if err != nil || memInfo == nil || memInfo.TotalPhys == 0 {
 		return fmt.Errorf("last-mile memory observation unavailable")
 	}
-	gpu := sysinfo.GetLatestGpuMetrics()
-	if err := validateSharedGPUMemoryObservation(gpu, time.Now()); err != nil {
+	gpu := obs.GetLatestGpuMetrics()
+	if err := validateSharedGPUMemoryObservation(gpu, d.now()); err != nil {
 		return err
 	}
-	availDisk, diskKnown := availableTaskDisk(cfg, task)
+	availDisk, diskKnown := availableTaskDiskWithObserver(cfg, task, obs)
 	if lease.StorageMode == StorageModeDisk && !diskKnown {
 		return fmt.Errorf("last-mile disk observation unavailable")
 	}
@@ -643,6 +645,10 @@ func (d *Dispatcher) releaseTaskAdmission(task TaskPayload, lease AdmissionLease
 }
 
 func availableTaskDisk(cfg Config, task TaskPayload) (uint64, bool) {
+	return availableTaskDiskWithObserver(cfg, task, nil)
+}
+
+func availableTaskDiskWithObserver(cfg Config, task TaskPayload, obs sysinfo.SystemObserver) (uint64, bool) {
 	paths := []string{cfg.QueueDir, os.TempDir()}
 	if task.FlacPath != "" {
 		paths = append(paths, filepath.Dir(task.FlacPath))
@@ -653,7 +659,13 @@ func availableTaskDisk(cfg Config, task TaskPayload) (uint64, bool) {
 		if path == "" {
 			continue
 		}
-		info, err := sysinfo.GetDiskFreeSpace(path)
+		var info *sysinfo.DiskInfo
+		var err error
+		if obs != nil {
+			info, err = obs.GetDiskFreeSpace(path)
+		} else {
+			info, err = sysinfo.GetDiskFreeSpace(path)
+		}
 		if err != nil || info == nil {
 			continue
 		}

@@ -6,12 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"os/exec"
-	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -146,49 +142,30 @@ type pdhFmtCounterValueLarge struct {
 	LargeValue int64
 }
 
-// Global state for lock-free cached GPU metrics and explicit capacity overrides
-var (
-	latestGpuMetrics      atomic.Pointer[GpuMetrics]
-	gpuCollectorOnce      sync.Once
-	dedicatedVramOverride atomic.Uint64
-)
-
-// SetDedicatedVramOverride configures an explicit total dedicated VRAM override in bytes.
-// Setting 0 clears the override.
+// SetDedicatedVramOverride configures an explicit total dedicated VRAM override in bytes
+// on the default GPU monitor. Setting 0 clears the override.
 func SetDedicatedVramOverride(bytes uint64) {
-	if bytes > maxDedicatedVramOverrideBytes {
-		bytes = 0
-	}
-	dedicatedVramOverride.Store(bytes)
-	latestGpuMetrics.Store(NewUnknownGpuMetrics("dedicated VRAM override changed", time.Now()))
+	DefaultGpuMonitor().SetDedicatedVramOverride(bytes)
 }
 
 // GetDedicatedVramOverride returns the currently configured dedicated VRAM override in bytes.
 func GetDedicatedVramOverride() uint64 {
-	return dedicatedVramOverride.Load()
+	return DefaultGpuMonitor().GetDedicatedVramOverride()
 }
 
 // ClearDedicatedVramOverride resets any configured dedicated VRAM override.
 func ClearDedicatedVramOverride() {
-	SetDedicatedVramOverride(0)
+	DefaultGpuMonitor().ClearDedicatedVramOverride()
 }
 
 // SetDedicatedVramTotalGB sets the dedicated VRAM total capacity override in gigabytes.
 func SetDedicatedVramTotalGB(gb float64) {
-	if !IsValidDedicatedVramOverride(gb) {
-		ClearDedicatedVramOverride()
-		return
-	}
-	SetDedicatedVramOverride(uint64(gb * 1024 * 1024 * 1024))
+	DefaultGpuMonitor().SetDedicatedVramTotalGB(gb)
 }
 
 // GetDedicatedVramTotalGB gets the currently configured dedicated VRAM total capacity in gigabytes.
 func GetDedicatedVramTotalGB() float64 {
-	overrideBytes := GetDedicatedVramOverride()
-	if overrideBytes == 0 {
-		return 0
-	}
-	return float64(overrideBytes) / (1024 * 1024 * 1024)
+	return DefaultGpuMonitor().GetDedicatedVramTotalGB()
 }
 
 // IsValidDedicatedVramOverride validates whether a dedicated VRAM total override in GB is finite, positive, and bounded.
@@ -237,54 +214,11 @@ func NewUnknownGpuMetrics(reason string, t time.Time) *GpuMetrics {
 	}
 }
 
-func init() {
-	envVal := os.Getenv("FLAC_ANALYZER_DEDICATED_VRAM_BYTES")
-	if envVal == "" {
-		envVal = os.Getenv("FLAC_DEDICATED_VRAM_BYTES")
-	}
-	if envVal != "" {
-		if parsed, err := strconv.ParseUint(strings.TrimSpace(envVal), 10, 64); err == nil && parsed > 0 && parsed <= maxDedicatedVramOverrideBytes {
-			dedicatedVramOverride.Store(parsed)
-		}
-	} else {
-		envValGB := os.Getenv("FLAC_ANALYZER_DEDICATED_VRAM_GB")
-		if envValGB == "" {
-			envValGB = os.Getenv("FLAC_DEDICATED_VRAM_GB")
-		}
-		if envValGB != "" {
-			if parsedGB, err := strconv.ParseFloat(strings.TrimSpace(envValGB), 64); err == nil && IsValidDedicatedVramOverride(parsedGB) {
-				dedicatedVramOverride.Store(uint64(parsedGB * 1024 * 1024 * 1024))
-			}
-		}
-	}
-	latestGpuMetrics.Store(NewUnknownGpuMetrics("initial uncollected state", time.Time{}))
-}
-
-// GetLatestGpuMetrics returns the most recently collected GPU metrics in a lock-free manner.
+// GetLatestGpuMetrics returns the most recently collected GPU metrics from the default monitor.
 // If metrics are uninitialized, absent, or stale relative to DefaultGpuStaleThreshold,
 // dedicated availability is returned as unknown.
 func GetLatestGpuMetrics() *GpuMetrics {
-	m := latestGpuMetrics.Load()
-	if m == nil {
-		return NewUnknownGpuMetrics("metrics uninitialized", time.Time{})
-	}
-	if m.CollectedAt.IsZero() {
-		return m
-	}
-	if m.IsStale(time.Now(), DefaultGpuStaleThreshold) {
-		staleCopy := *m
-		staleCopy.UtilizationValid = false
-		staleCopy.UtilizationKnown = false
-		staleCopy.DedicatedAvailableValid = false
-		staleCopy.AvailableVramValid = false
-		staleCopy.AvailableVramKnown = false
-		staleCopy.AvailableVramBytes = 0
-		staleCopy.DedicatedAvailableProvenance = ProvenanceUnknown
-		staleCopy.StatusDetail = fmt.Sprintf("stale metrics: collected at %v exceeds %v threshold", m.CollectedAt, DefaultGpuStaleThreshold)
-		staleCopy.CollectionError = fmt.Errorf("gpu metrics stale: last collected %v ago", time.Since(m.CollectedAt))
-		return &staleCopy
-	}
-	return m
+	return DefaultGpuMonitor().GetLatest()
 }
 
 // RawGpuData holds raw performance counter and WMI observations before pure contract evaluation.
@@ -494,42 +428,21 @@ func ComputeGpuMetricsPure(raw RawGpuReport, overrideGB float64, collectedAt tim
 	return EvaluateGpuMetricsPure(rawData, overrideBytes, collectedAt, DefaultGpuStaleThreshold)
 }
 
-// StartGpuCollectorDaemon initializes and runs background periodic GPU metrics collection.
+// StartGpuCollectorDaemon initializes and runs background periodic GPU metrics collection
+// on the default GPU monitor.
 func StartGpuCollectorDaemon(ctx context.Context, interval time.Duration) {
-	gpuCollectorOnce.Do(func() {
-		if interval <= 0 {
-			interval = 2 * time.Second
-		}
-		// Synchronous first collection attempt
-		if initialMetrics, err := FetchGpuMetricsComplex(); err == nil && initialMetrics != nil {
-			latestGpuMetrics.Store(initialMetrics)
-		} else if err != nil {
-			latestGpuMetrics.Store(NewUnknownGpuMetrics(fmt.Sprintf("initial collection failed: %v", err), time.Now()))
-		}
-
-		go func() {
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					metrics, err := FetchGpuMetricsComplex()
-					if err == nil && metrics != nil {
-						latestGpuMetrics.Store(metrics)
-					} else if err != nil {
-						latestGpuMetrics.Store(NewUnknownGpuMetrics(fmt.Sprintf("periodic collection failed: %v", err), time.Now()))
-					}
-				}
-			}
-		}()
-	})
+	DefaultGpuMonitor().Start(ctx, interval)
 }
 
-// FetchGpuMetricsComplex queries GPU utilization and VRAM using CIM / WMI and evaluates them against the source contract.
+// FetchGpuMetricsComplex queries GPU utilization and VRAM using CIM / WMI and evaluates
+// them against the source contract using the default monitor's VRAM override.
 func FetchGpuMetricsComplex() (*GpuMetrics, error) {
+	return FetchGpuMetricsComplexWithOverride(GetDedicatedVramOverride())
+}
+
+// FetchGpuMetricsComplexWithOverride queries GPU utilization and VRAM using CIM / WMI
+// and evaluates them against the source contract with an explicit override in bytes.
+func FetchGpuMetricsComplexWithOverride(overrideBytes uint64) (*GpuMetrics, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -588,5 +501,5 @@ func FetchGpuMetricsComplex() (*GpuMetrics, error) {
 		CollectedAt:        now,
 	}
 
-	return EvaluateGpuMetricsPure(raw, GetDedicatedVramOverride(), now, DefaultGpuStaleThreshold), nil
+	return EvaluateGpuMetricsPure(raw, overrideBytes, now, DefaultGpuStaleThreshold), nil
 }

@@ -350,7 +350,7 @@
 
 ### Go Phase 3 — グローバル状態・純粋性・ポート分離
 - [x] **G3A 【Arch】Config 純粋化・インスタンス単位 `ConfigReloader`・`schema_versions.toml` 非パニック初期化・`Dispatcher` ライフサイクル管理** (`NormalizeConfig` 非破壊化、`DecideAnalysisWithVersions`、`EnsureSchemaVersionsLoaded`、`lifecycleCtx` によるバックグラウンドループ停止、`d.GetConfig()` 統一)
-- [ ] **G3B 【Arch】`SystemObserver` / `Clock` / `GpuMonitor` インスタンス化 & `TelemetrySink` (`TaskOutcome` enum 統一) & `GetAvailableMemory()` 重複除去**
+- [x] **G3B 【Arch】`SystemObserver` / `Clock` / `GpuMonitor` インスタンス化 & `TelemetrySink` (`TaskOutcome` enum 統一) & `GetAvailableMemory()` 重複除去** (`sysinfo/monitor.go`, `metrics/telemetry.go`, `durable_queue.go` の `"failed"`→`"error"` ラベルずれ解消, `shm_windows.go` の `MemoryStatusEx` 重複撤去)
 
 ### Go Phase 4 — Admission 単一化・永続層ポート分離
 - [ ] **G4 【Arch】`AdmissionController` 単一化（レガシー `ramAdmissions` / `EvaluateGoNoGo` 削除）、`state.ReadStore`/`QueueStore` 分離、`CatalogRepository` & `IngestStore` 抽出**

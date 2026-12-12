@@ -5,8 +5,6 @@ package dispatcher
 
 import (
 	"fmt"
-
-	"flac_analyzer/orchestrator/sysinfo"
 )
 
 // GetConfig returns a thread-safe copy of the current configuration.
@@ -105,7 +103,7 @@ func (d *Dispatcher) UpdateConfig(newCfg Config) map[string]string {
 	}
 	if oldCfg.DedicatedVramTotalGB != newCfg.DedicatedVramTotalGB {
 		diff["dedicated_vram_total_gb"] = fmt.Sprintf("%.2f -> %.2f", oldCfg.DedicatedVramTotalGB, newCfg.DedicatedVramTotalGB)
-		sysinfo.SetDedicatedVramTotalGB(newCfg.DedicatedVramTotalGB)
+		d.observer().SetDedicatedVramTotalGB(newCfg.DedicatedVramTotalGB)
 	}
 	if oldCfg.EnableGpuThrottle != newCfg.EnableGpuThrottle {
 		diff["enable_gpu_throttle"] = fmt.Sprintf("%v -> %v", oldCfg.EnableGpuThrottle, newCfg.EnableGpuThrottle)

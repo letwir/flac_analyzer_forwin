@@ -614,7 +614,7 @@ func TestDedicatedVramOverride_Lifecycle(t *testing.T) {
 }
 
 func TestDedicatedVramOverride_InvalidatesCachedAvailability(t *testing.T) {
-	latestGpuMetrics.Store(&GpuMetrics{DedicatedAvailableValid: true, AvailableVramValid: true, AvailableVramBytes: 8 * 1024 * 1024 * 1024, CollectedAt: time.Now()})
+	DefaultGpuMonitor().Store(&GpuMetrics{DedicatedAvailableValid: true, AvailableVramValid: true, AvailableVramBytes: 8 * 1024 * 1024 * 1024, CollectedAt: time.Now()})
 	SetDedicatedVramTotalGB(16)
 	metrics := GetLatestGpuMetrics()
 	if metrics.DedicatedAvailableValid || metrics.AvailableVramBytes != 0 {

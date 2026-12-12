@@ -74,6 +74,30 @@ type Dispatcher struct {
 	demucsPool             *DemucsDaemonPool
 	demucsScheduler        *AdaptiveDemucsScheduler
 	gpuArbiter             *GPUArbiter
+	sysObserver            sysinfo.SystemObserver
+	clock                  sysinfo.Clock
+	telemetrySink          metrics.TelemetrySink
+}
+
+func (d *Dispatcher) observer() sysinfo.SystemObserver {
+	if d != nil && d.sysObserver != nil {
+		return d.sysObserver
+	}
+	return sysinfo.NewDefaultSystemObserver(sysinfo.DefaultGpuMonitor())
+}
+
+func (d *Dispatcher) now() time.Time {
+	if d != nil && d.clock != nil {
+		return d.clock.Now()
+	}
+	return time.Now()
+}
+
+func (d *Dispatcher) telemetry() metrics.TelemetrySink {
+	if d != nil && d.telemetrySink != nil {
+		return d.telemetrySink
+	}
+	return metrics.NewPrometheusTelemetrySink()
 }
 
 func (d *Dispatcher) currentExecutionContext() context.Context {
@@ -88,7 +112,10 @@ func (d *Dispatcher) currentExecutionContext() context.Context {
 // NewDispatcher initializes all child worker pools, semaphores, and database connections.
 // SideEffectFn: NewDispatcher
 func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
-	sysinfo.SetDedicatedVramTotalGB(cfg.DedicatedVramTotalGB)
+	observer := sysinfo.NewDefaultSystemObserver(sysinfo.DefaultGpuMonitor())
+	clock := sysinfo.SystemClock{}
+	telemetry := metrics.NewPrometheusTelemetrySink()
+	observer.SetDedicatedVramTotalGB(cfg.DedicatedVramTotalGB)
 	var pgConn *sql.DB
 	if cfg.DatabaseURL != "" {
 		if conn, err := sql.Open("postgres", cfg.DatabaseURL); err == nil {
@@ -124,12 +151,15 @@ func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
 	}, WorkerDaemonRoleFeatureGPU)
 
 	statsTracker := NewStatsTracker()
+	statsTracker.SetSystemObserver(observer)
+	statsTracker.SetClock(clock)
 
 	// Demucs owns a single dedicated GPU slot; feature extraction uses its own pool.
 	demucsPool := NewDemucsDaemonPool(1, pythonPath, parentDir, envVars, func(format string, v ...interface{}) {
 		log.Printf(format, v...)
 	})
 	demucsScheduler := NewAdaptiveDemucsScheduler(1, 1, 0.50, 4*1024*1024*1024, statsTracker)
+	demucsScheduler.SetSystemObserver(observer)
 
 	dbTimeout := cfg.DBTimeoutSec
 	if dbTimeout <= 0 {
@@ -174,6 +204,9 @@ func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
 		demucsPool:             demucsPool,
 		demucsScheduler:        demucsScheduler,
 		gpuArbiter:             NewGPUArbiter(),
+		sysObserver:            observer,
+		clock:                  clock,
+		telemetrySink:          telemetry,
 	}
 }
 
@@ -213,7 +246,7 @@ func (d *Dispatcher) LogError(format string, v ...interface{}) {
 	if d.eventLog != nil {
 		_ = d.eventLog.Error(1002, msg)
 	}
-	metrics.AnalyzerErrorsTotal.Inc()
+	d.telemetry().IncError()
 }
 
 // Start spawns background metric collectors, worker pools, and task consumers.
@@ -461,7 +494,7 @@ func (d *Dispatcher) Stop() {
 func (d *Dispatcher) failTask(task TaskPayload, errMsg string) {
 	d.LogError("[Dispatcher] Task Failed: %s (Track %d) -> %s", task.FlacPath, task.TrackNumber, errMsg)
 	d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailed, errMsg)
-	metrics.AnalyzerTasksTotal.WithLabelValues("error").Inc()
+	d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeError)
 }
 
 func (d *Dispatcher) worker(id int) {

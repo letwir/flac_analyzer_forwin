@@ -124,14 +124,14 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 		task = planned[0]
 		if task.AnalysisDecision == Skip {
 			_ = d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusCompleted, "analysis preflight: complete")
-			metrics.AnalyzerTasksTotal.WithLabelValues("success").Inc()
+			d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeSuccess)
 			continue
 		}
 		lease, err := d.tryReserveTaskAdmission(task)
 		if err != nil {
 			if errors.Is(err, ErrPermanentBudgetExcess) {
 				_ = d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailed, err.Error())
-				metrics.AnalyzerTasksTotal.WithLabelValues("failed").Inc()
+				d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeError)
 			} else {
 				d.parkTaskForAdmission(task, err)
 			}
@@ -188,8 +188,8 @@ func (d *Dispatcher) parkTaskForAdmission(task TaskPayload, cause error) {
 		d.LogError("[TaskFeeder] Failed to park task %s track %d: %v", task.FlacPath, task.TrackNumber, err)
 		return
 	}
-	metrics.AnalyzerTasksTotal.WithLabelValues("retry_pending").Inc()
-	if d.shouldLogParkReason(reason, time.Now()) {
+	d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeRetryPending)
+	if d.shouldLogParkReason(reason, d.now()) {
 		d.LogWarn("[TaskFeeder] task parked without occupying a worker: %s (repeated reasons suppressed for 1m)", reason)
 	}
 }
@@ -236,7 +236,7 @@ func (d *Dispatcher) markTaskMaybeRetry(workerID int, task TaskPayload, attempts
 	if err := d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailedMaybeRetry, reason); err != nil {
 		d.LogError("[TaskFeeder] Failed to mark retryable task %s track %d: %v", task.FlacPath, task.TrackNumber, err)
 	}
-	metrics.AnalyzerTasksTotal.WithLabelValues("retry_pending").Inc()
+	d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeRetryPending)
 	d.refreshQueueLengthMetric()
 	d.LogWarn("[W-%d] [Gatekeeper] %s", workerID, reason)
 }

@@ -50,6 +50,41 @@ type StatsTracker struct {
 
 	// ステージ別 EMA (Exponential Moving Average: alpha=0.15)
 	avgStageDurationSec map[string]float64
+
+	// 外部観測・時刻ポート（未注入時はデフォルト実装を使用）
+	observer sysinfo.SystemObserver
+	clock    sysinfo.Clock
+}
+
+// SetSystemObserver injects a custom SystemObserver for RAM/Disk/GPU telemetry.
+func (st *StatsTracker) SetSystemObserver(observer sysinfo.SystemObserver) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.observer = observer
+}
+
+// SetClock injects a custom Clock for deterministic telemetry timestamps.
+func (st *StatsTracker) SetClock(clock sysinfo.Clock) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.clock = clock
+}
+
+func (st *StatsTracker) currentObserver() sysinfo.SystemObserver {
+	st.mu.RLock()
+	obs := st.observer
+	st.mu.RUnlock()
+	return obs
+}
+
+func (st *StatsTracker) now() time.Time {
+	st.mu.RLock()
+	clk := st.clock
+	st.mu.RUnlock()
+	if clk != nil {
+		return clk.Now()
+	}
+	return time.Now()
 }
 
 // NewStatsTracker constructs a initialized StatsTracker instance.
@@ -288,7 +323,11 @@ func (st *StatsTracker) StartSystemResourceCollector(ctx context.Context, queueD
 	}
 
 	// GPU コレクターデーモンを開始いたしますわ
-	sysinfo.StartGpuCollectorDaemon(ctx, interval)
+	if obs := st.currentObserver(); obs != nil {
+		obs.StartGpuCollector(ctx, interval)
+	} else {
+		sysinfo.StartGpuCollectorDaemon(ctx, interval)
+	}
 
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -401,8 +440,17 @@ func publishGpuMetrics(gpuM *sysinfo.GpuMetrics, now time.Time) {
 }
 
 func (st *StatsTracker) collectSystemResources(queueDir string) {
+	obs := st.currentObserver()
+
 	// 1. RAM 測定
-	if memInfo, err := sysinfo.GetMemoryInfo(); err == nil && memInfo != nil {
+	var memInfo *sysinfo.MemoryInfo
+	var err error
+	if obs != nil {
+		memInfo, err = obs.GetMemoryInfo()
+	} else {
+		memInfo, err = sysinfo.GetMemoryInfo()
+	}
+	if err == nil && memInfo != nil {
 		metrics.AnalyzerRamAvailableBytes.Set(float64(memInfo.AvailPhys))
 	}
 
@@ -411,11 +459,22 @@ func (st *StatsTracker) collectSystemResources(queueDir string) {
 	if targetDir == "" {
 		targetDir = "."
 	}
-	if diskInfo, err := sysinfo.GetDiskFreeSpace(targetDir); err == nil && diskInfo != nil {
+	var diskInfo *sysinfo.DiskInfo
+	if obs != nil {
+		diskInfo, err = obs.GetDiskFreeSpace(targetDir)
+	} else {
+		diskInfo, err = sysinfo.GetDiskFreeSpace(targetDir)
+	}
+	if err == nil && diskInfo != nil {
 		metrics.AnalyzerDiskFreeBytes.Set(float64(diskInfo.FreeBytesAvailable))
 	}
 
 	// 3. GPU / VRAM メトリクス測定
-	gpuM := getLatestGpuMetrics()
-	publishGpuMetrics(gpuM, time.Now())
+	var gpuM *sysinfo.GpuMetrics
+	if obs != nil {
+		gpuM = obs.GetLatestGpuMetrics()
+	} else {
+		gpuM = getLatestGpuMetrics()
+	}
+	publishGpuMetrics(gpuM, st.now())
 }

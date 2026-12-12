@@ -70,6 +70,14 @@ type AdaptiveDemucsScheduler struct {
 	currentLimit        int
 	consecutiveLowCount int // Advisory 2: スケールアップ用ヒステリシスカウンタ
 	statsTracker        *StatsTracker
+	observer            sysinfo.SystemObserver
+}
+
+// SetSystemObserver injects a SystemObserver used by the adaptive GPU slot loop.
+func (s *AdaptiveDemucsScheduler) SetSystemObserver(observer sysinfo.SystemObserver) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observer = observer
 }
 
 func NewAdaptiveDemucsScheduler(initialLimit, maxCapacity int, dualUtilThreshold float64, dualMinVramBytes uint64, statsTracker *StatsTracker) *AdaptiveDemucsScheduler {
@@ -124,7 +132,16 @@ func (s *AdaptiveDemucsScheduler) StartAdaptiveLoop(ctx context.Context, interva
 
 // evaluateAndResizeSlotComplex evaluates GPU metrics and resizes semaphore with hysteresis.
 func (s *AdaptiveDemucsScheduler) evaluateAndResizeSlotComplex() {
-	gpuM := sysinfo.GetLatestGpuMetrics()
+	s.mu.Lock()
+	obs := s.observer
+	s.mu.Unlock()
+
+	var gpuM *sysinfo.GpuMetrics
+	if obs != nil {
+		gpuM = obs.GetLatestGpuMetrics()
+	} else {
+		gpuM = sysinfo.GetLatestGpuMetrics()
+	}
 	var gpuUtil float64 = 0.0
 	var availVram uint64
 	dedicatedVramKnown := false

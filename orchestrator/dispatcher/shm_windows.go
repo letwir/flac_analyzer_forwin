@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"syscall"
 	"unsafe"
+
+	"flac_analyzer/orchestrator/sysinfo"
 )
 
 var (
@@ -16,7 +18,6 @@ var (
 	procMapViewOfFile              = kernel32.NewProc("MapViewOfFile")
 	procUnmapViewOfFile            = kernel32.NewProc("UnmapViewOfFile")
 	procVirtualProtect             = kernel32.NewProc("VirtualProtect")
-	procGlobalMemoryStatusEx       = kernel32.NewProc("GlobalMemoryStatusEx")
 	procVirtualLock                = kernel32.NewProc("VirtualLock")
 	procVirtualUnlock              = kernel32.NewProc("VirtualUnlock")
 	procGetProcessWorkingSetSizeEx = kernel32.NewProc("GetProcessWorkingSetSizeEx")
@@ -41,26 +42,13 @@ const (
 	ERROR_WORKING_SET_QUOTA = 1453
 )
 
-type MemoryStatusEx struct {
-	Length               uint32
-	MemoryLoad           uint32
-	TotalPhys            uint64
-	AvailPhys            uint64
-	TotalPageFile        uint64
-	AvailPageFile        uint64
-	TotalVirtual         uint64
-	AvailVirtual         uint64
-	AvailExtendedVirtual uint64
-}
-
+// GetAvailableMemory delegates to sysinfo.GetMemoryInfo as the single Win32 memory source.
 func GetAvailableMemory() (uint64, error) {
-	var memStatus MemoryStatusEx
-	memStatus.Length = uint32(unsafe.Sizeof(memStatus))
-	ret, _, err := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&memStatus)))
-	if ret == 0 {
+	info, err := sysinfo.GetMemoryInfo()
+	if err != nil {
 		return 0, err
 	}
-	return memStatus.AvailPhys, nil
+	return info.AvailPhys, nil
 }
 
 // GetProcessWorkingSetSize retrieves the current working set quotas for the current process.

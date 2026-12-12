@@ -92,7 +92,7 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 		if isDup {
 			d.LogInfo("[W-%d] [IO Monad] Skip processing: Hash %s already complete (schema v%d) in PostgreSQL", id, trackHash, AnalysisSchemaVersion)
 			d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusCompleted, "")
-			metrics.AnalyzerTasksTotal.WithLabelValues("success").Inc()
+			d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeSuccess)
 			taskSuccess = true
 			return
 		}
@@ -137,7 +137,7 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 		if errors.Is(demucsErr, ErrRetryableTimeout) {
 			d.LogWarn("[W-%d] Task Retryable: %s (Track %d) -> %s", id, task.FlacPath, task.TrackNumber, demucsErr.Error())
 			d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailedMaybeRetry, demucsErr.Error())
-			metrics.AnalyzerTasksTotal.WithLabelValues("retry_pending").Inc()
+			d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeRetryPending)
 		} else {
 			d.failTask(task, demucsErr.Error())
 		}
