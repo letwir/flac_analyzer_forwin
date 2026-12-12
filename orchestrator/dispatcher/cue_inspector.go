@@ -5,6 +5,7 @@ package dispatcher
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"flac_analyzer/orchestrator/logger"
@@ -32,7 +33,7 @@ type CueInspectResult struct {
 // InspectCue calls worker_cue.py to extract track boundaries and metadata for a given FLAC file.
 // SideEffectFn: InspectCue (IO Monad)
 func (d *Dispatcher) InspectCue(flacPath string) (*CueInspectResult, error) {
-	out, err := d.runPythonScript("worker_cue.py", []string{
+	out, err := d.runPythonScript(filepath.Join("worker", "worker_cue.py"), []string{
 		"--flac-path", flacPath,
 	}, 0, "CueInspect", logger.ColorCyan, true)
 	if err != nil {

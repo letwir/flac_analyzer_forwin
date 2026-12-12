@@ -180,8 +180,8 @@ func TestWorkerDaemonRoleRoutingAndHandshakeContract(t *testing.T) {
 		script string
 		device string
 	}{
-		{WorkerDaemonRoleCPU, "worker_cpu_daemon.py", "cpu"},
-		{WorkerDaemonRoleFeatureGPU, "worker_gpu_daemon.py", "cuda"},
+		{WorkerDaemonRoleCPU, filepath.Join("worker", "worker_cpu_daemon.py"), "cpu"},
+		{WorkerDaemonRoleFeatureGPU, filepath.Join("worker", "worker_gpu_daemon.py"), "cuda"},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.role), func(t *testing.T) {

@@ -41,9 +41,9 @@ const (
 func (r WorkerDaemonRole) scriptName() (string, error) {
 	switch r {
 	case WorkerDaemonRoleCPU:
-		return "worker_cpu_daemon.py", nil
+		return filepath.Join("worker", "worker_cpu_daemon.py"), nil
 	case WorkerDaemonRoleFeatureGPU:
-		return "worker_gpu_daemon.py", nil
+		return filepath.Join("worker", "worker_gpu_daemon.py"), nil
 	default:
 		return "", fmt.Errorf("unknown worker daemon role %q", r)
 	}

@@ -3,6 +3,7 @@ import json
 import sys
 import os
 import time
+from pathlib import Path
 import numpy as np
 import shm_interop
 
@@ -36,7 +37,7 @@ print("Created 7 SHM arenas successfully.", flush=True)
 
 # 2. Spawn worker_daemon.py
 p = subprocess.Popen(
-    [sys.executable, "-u", "worker_daemon.py"],
+    [sys.executable, "-u", str(Path(__file__).resolve().parents[1] / "worker" / "worker_daemon.py")],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,

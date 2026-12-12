@@ -8,6 +8,11 @@ import time
 import traceback
 from typing import Any
 
+# Keep repository modules importable when launched as a script.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
 import gc
 import numpy as np
 import torch

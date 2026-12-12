@@ -15,6 +15,11 @@ import sys
 import time
 import tomllib
 
+# Keep repository modules importable when launched as a script.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
 # プロジェクト内のモジュール
 import models
 import shm_interop

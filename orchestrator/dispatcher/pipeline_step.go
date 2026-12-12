@@ -232,7 +232,7 @@ func (d *Dispatcher) checkDuplicateHash(id int, task TaskPayload) (bool, string,
 		if endSampleParam == 0 {
 			endSampleParam = -1
 		}
-		out, scriptErr := d.runPythonScript("worker_hash.py", []string{
+		out, scriptErr := d.runPythonScript(filepath.Join("worker", "worker_hash.py"), []string{
 			"--flac-path", task.FlacPath,
 			"--start-sample", fmt.Sprintf("%d", task.StartSample),
 			"--end-sample", fmt.Sprintf("%d", endSampleParam),

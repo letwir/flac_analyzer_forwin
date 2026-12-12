@@ -9,8 +9,14 @@ Essentia(EffNet)による特徴量抽出を行って結果をJSONで出力しま
 import argparse
 import json
 import logging
+import os
 import sys
 import time
+
+# Keep repository modules importable when launched as a script.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 # プロジェクト内のモジュール
 import shm_interop
@@ -45,8 +51,7 @@ def main():
         logger.error("SHMメタデータ内に 'mix' ステムが見つかりませんわ！Essentia解析には mix ステムが必須でございますの。")
         sys.exit(1)
 
-    import os
-    models_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "models"))
+    models_dir = os.path.join(REPO_ROOT, "models")
     logger.info(f"モデルディレクトリ [{models_dir}] から Essentia モデルを初期化しておりますわ...")
     essentia_models = models.init_worker_onnx(models_dir)
 

@@ -2,12 +2,12 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-import worker_daemon
+from worker import worker_daemon
 
 
 class WorkerDaemonLaneTests(unittest.TestCase):
     def test_cpu_daemon_has_no_torch_import_and_forces_hidden_cuda(self):
-        source = Path("worker_cpu_daemon.py").read_text(encoding="utf-8")
+        source = (Path(__file__).resolve().parents[1] / "worker" / "worker_cpu_daemon.py").read_text(encoding="utf-8")
         self.assertIn('os.environ["CUDA_VISIBLE_DEVICES"] = "-1"', source)
         self.assertNotIn("import torch", source)
 

@@ -16,6 +16,12 @@ import sys
 import time
 import traceback
 from typing import Any
+
+# Keep repository modules importable when launched as a script.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
 import numpy as np
 import torch
 
@@ -191,7 +197,7 @@ def main():
     logger.info(f"PyTorch 演算デバイス: {device}")
 
     # Essentia モデルの事前初期化
-    models_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "models"))
+    models_dir = os.path.join(REPO_ROOT, "models")
     essentia_models = {}
     if os.path.exists(models_dir):
         import models

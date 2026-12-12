@@ -1,8 +1,14 @@
 import argparse
 import json
+import os
 import re
 import sys
 import time
+
+# Keep repository modules importable when launched as a script.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 from flac_decode import build_flac_handle, process_slice_with_seq_safety
 

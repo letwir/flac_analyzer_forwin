@@ -17,7 +17,7 @@ import (
 	"flac_analyzer/orchestrator/metrics"
 )
 
-// findProjectRoot discovers the root directory containing config.toml or worker_cue.py.
+// findProjectRoot discovers the root directory containing config.toml or worker/worker_cue.py.
 func findProjectRoot() string {
 	if exePath, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exePath)
@@ -25,7 +25,7 @@ func findProjectRoot() string {
 			if _, err := os.Stat(filepath.Join(dir, "config.toml")); err == nil {
 				return dir
 			}
-			if _, err := os.Stat(filepath.Join(dir, "worker_cue.py")); err == nil {
+			if _, err := os.Stat(filepath.Join(dir, "worker", "worker_cue.py")); err == nil {
 				return dir
 			}
 			parent := filepath.Dir(dir)
@@ -41,7 +41,7 @@ func findProjectRoot() string {
 			if _, err := os.Stat(filepath.Join(dir, "config.toml")); err == nil {
 				return dir
 			}
-			if _, err := os.Stat(filepath.Join(dir, "worker_cue.py")); err == nil {
+			if _, err := os.Stat(filepath.Join(dir, "worker", "worker_cue.py")); err == nil {
 				return dir
 			}
 			parent := filepath.Dir(dir)
@@ -80,9 +80,12 @@ func (d *Dispatcher) runPythonScript(
 
 	scriptPath := filepath.Join(parentDir, scriptName)
 	if _, err := os.Stat(scriptPath); os.IsNotExist(err) {
-		zigScript := filepath.Join(parentDir, "zig", scriptName)
-		if _, errZig := os.Stat(zigScript); errZig == nil {
-			scriptPath = zigScript
+		for _, subdir := range []string{"worker", "zig"} {
+			candidate := filepath.Join(parentDir, subdir, scriptName)
+			if _, err := os.Stat(candidate); err == nil {
+				scriptPath = candidate
+				break
+			}
 		}
 	}
 	cmdArgs := append([]string{scriptPath}, args...)

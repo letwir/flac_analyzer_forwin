@@ -23,7 +23,7 @@ from analyzer.harmonics_metrics import compute_harmonic_summary
 from analyzer.harmonics_pipeline import analyze_harmonics_payload, extract_harmonics_from_stems
 from constants import NOTES
 from flac_tagger import build_harmonics_tags
-from worker_cpu_daemon import handle_extract_harmonics
+from worker.worker_cpu_daemon import handle_extract_harmonics
 
 
 def _pc_vec(notes: list[str]) -> np.ndarray:

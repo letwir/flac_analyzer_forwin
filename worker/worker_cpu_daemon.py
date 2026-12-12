@@ -12,6 +12,11 @@ from typing import Any
 # This must precede all third-party imports; the CPU role has no CUDA runtime.
 os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 
+# Keep repository modules importable when launched as a script.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
 import numpy as np
 
 import shm_interop
@@ -110,7 +115,7 @@ def main() -> None:
     except Exception as exc:
         logging.warning("analyzer.toml load warning: %s", exc)
     essentia_models: dict = {}
-    models_dir = os.path.join(os.path.dirname(__file__), "models")
+    models_dir = os.path.join(REPO_ROOT, "models")
     if os.path.exists(models_dir):
         import models
         essentia_models = models.init_worker_onnx(models_dir, providers_override=["CPUExecutionProvider"])
