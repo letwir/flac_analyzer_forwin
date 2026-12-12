@@ -3,7 +3,7 @@
 -- ============================================================================
 -- 概要:
 -- 1. raw.library_flac および raw.library_flac_history に harmonics JSONB (DEFAULT NULL) を追加
--- 2. harmonics 検索用の GIN インデックスを追加
+-- 2. 未解析レコード抽出用の部分インデックス (WHERE harmonics IS NULL) を追加
 -- 3. 履歴自動退避トリガー (archive_library_flac_history) に harmonics 差分判定を追加
 -- 4. 未解析レコード (WHERE harmonics IS NULL) の抽出用クエリ例を末尾に記載
 -- ============================================================================
@@ -14,8 +14,9 @@ ALTER TABLE raw.library_flac
 ALTER TABLE raw.library_flac_history
     ADD COLUMN IF NOT EXISTS harmonics JSONB DEFAULT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_library_flac_harmonics_gin
-    ON raw.library_flac USING gin (harmonics);
+CREATE INDEX IF NOT EXISTS idx_library_flac_harmonics_null
+    ON raw.library_flac (id)
+    WHERE harmonics IS NULL;
 
 CREATE OR REPLACE FUNCTION raw.archive_library_flac_history()
 RETURNS TRIGGER AS $$

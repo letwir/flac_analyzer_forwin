@@ -58,13 +58,6 @@ CREATE INDEX IF NOT EXISTS idx_library_flac_album ON raw.library_flac(album);
 CREATE INDEX IF NOT EXISTS idx_library_flac_artist ON raw.library_flac(artist);
 CREATE INDEX IF NOT EXISTS idx_library_flac_title ON raw.library_flac(title);
 
--- 複雑な検索用の GIN インデックス
-CREATE INDEX IF NOT EXISTS idx_library_flac_features_gin 
-ON raw.library_flac USING gin (features);
-
-CREATE INDEX IF NOT EXISTS idx_library_flac_predictions_gin 
-ON raw.library_flac USING gin (predictions);
-
 -- 5. 履歴自動退避トリガーの実装
 CREATE OR REPLACE FUNCTION raw.archive_library_flac_history()
 RETURNS TRIGGER AS $$
