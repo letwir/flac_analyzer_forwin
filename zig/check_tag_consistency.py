@@ -83,16 +83,60 @@ def scan_flac_files(target_dir: str, limit: int = 0) -> list[str]:
                     return found
     return found
 
+def _unpack_db_row(row: tuple) -> tuple:
+    """現行 raw.library_flac 行（12列）と旧形式（6/8列）の双方を安全に展開いたしますわ。"""
+    rec_id, filepath, audio_hash, meta, features, predictions = row[:6]
+    track_number = row[6] if len(row) > 6 else None
+    harmonics = row[7] if len(row) > 7 else None
+    album_artist = row[8] if len(row) > 8 else None
+    album = row[9] if len(row) > 9 else None
+    artist = row[10] if len(row) > 10 else None
+    title = row[11] if len(row) > 11 else None
+    return (
+        rec_id,
+        filepath,
+        audio_hash,
+        meta,
+        features,
+        predictions,
+        track_number,
+        harmonics,
+        album_artist,
+        album,
+        artist,
+        title,
+    )
+
+
 def build_expected_tags_for_rows(file_rows: list[tuple]) -> dict[str, str]:
     """同一 filepath に属する DB 行群から期待される VorbisComment タグ辞書を構築いたしますわ！"""
     all_tags = {}
-    is_multi_track = len(file_rows) > 1
+    sorted_rows = sorted(
+        file_rows,
+        key=lambda r: (
+            r[6] if len(r) > 6 and isinstance(r[6], int) and r[6] > 0 else 10**9,
+            r[0] if len(r) > 0 else 0,
+        ),
+    )
+    is_multi_track = len(sorted_rows) > 1
 
-    for idx, row in enumerate(file_rows):
-        rec_id, filepath, audio_hash, meta, features, predictions = row
+    for idx, row in enumerate(sorted_rows):
+        (
+            _rec_id,
+            _filepath,
+            _audio_hash,
+            meta,
+            features,
+            predictions,
+            track_number,
+            harmonics,
+            *_flat_meta,
+        ) = _unpack_db_row(row)
         tr_num = idx + 1
         if is_multi_track:
-            if isinstance(meta, dict):
+            if isinstance(track_number, int) and track_number > 0:
+                tr_num = track_number
+            elif isinstance(meta, dict):
                 tn = meta.get("tracknumber") or meta.get("TRACKNUMBER") or meta.get("track")
                 if tn:
                     try:
@@ -111,15 +155,25 @@ def build_expected_tags_for_rows(file_rows: list[tuple]) -> dict[str, str]:
         tensor_feats = {}
         if isinstance(features, dict):
             mix_feat = features.get("mix", {})
-            scalars = mix_feat.get("scalars", {})
-            if not essentia_data and "predictions" in mix_feat:
-                essentia_data = {"predictions": mix_feat["predictions"]}
-            for k, v in mix_feat.items():
-                if k not in ("source", "scalars", "sequences", "predictions"):
-                    tensor_feats[k] = v
-            librosa_data = {"scalars": scalars}
+            if isinstance(mix_feat, dict):
+                scalars = mix_feat.get("scalars", {})
+                if not essentia_data and "predictions" in mix_feat:
+                    essentia_data = {"predictions": mix_feat["predictions"]}
+                for k, v in mix_feat.items():
+                    if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics"):
+                        tensor_feats[k] = v
+                librosa_data = {"scalars": scalars}
+                if isinstance(mix_feat.get("stereo"), dict):
+                    librosa_data["stereo"] = mix_feat["stereo"]
 
-        tr_tags = build_flac_tags(librosa_data, essentia_data, tensor_feats, prefix=prefix)
+        harmonics_data = harmonics if isinstance(harmonics, dict) else None
+        tr_tags = build_flac_tags(
+            librosa_data,
+            essentia_data,
+            tensor_feats,
+            prefix=prefix,
+            harmonics_data=harmonics_data,
+        )
         all_tags.update(tr_tags)
 
         if isinstance(meta, dict):
@@ -169,18 +223,25 @@ def check_file_consistency(filepath: str, file_rows: list[tuple], mode: str) -> 
             missing_flac[k] = v
     result["missing_in_flac"] = missing_flac
 
-    # 2. FLAC -> DB のメタデータ不一致検査 (タイトル、アーティスト、アルバム)
+    # 2. FLAC -> DB のメタデータ不一致検査 (平坦化カラム優先、未設定時は meta JSONB を参照)
     if file_rows:
-        first_meta = file_rows[0][3] or {}
-        if isinstance(first_meta, dict):
-            for meta_k in ["title", "artist", "album"]:
-                val_db = str(first_meta.get(meta_k, "")).strip().lower()
-                val_flac = str(flac_tags.get(meta_k.upper(), "")).strip().lower()
-                if val_db and val_flac and val_db != val_flac:
-                    result["meta_mismatch"][meta_k] = {
-                        "db": first_meta.get(meta_k),
-                        "flac": flac_tags.get(meta_k.upper())
-                    }
+        _, _, _, first_meta, _, _, _, _, flat_album_artist, flat_album, flat_artist, flat_title = _unpack_db_row(file_rows[0])
+        meta_dict = first_meta if isinstance(first_meta, dict) else {}
+        db_meta_map = {
+            "title": flat_title or meta_dict.get("title", ""),
+            "artist": flat_artist or meta_dict.get("artist", ""),
+            "album": flat_album or meta_dict.get("album", ""),
+            "albumartist": flat_album_artist or meta_dict.get("albumartist") or meta_dict.get("album_artist", ""),
+        }
+        for meta_k, db_raw in db_meta_map.items():
+            val_db = str(db_raw or "").strip().lower()
+            flac_raw = flac_tags.get(meta_k.upper()) or (flac_tags.get("ALBUM_ARTIST") if meta_k == "albumartist" else "")
+            val_flac = str(flac_raw or "").strip().lower()
+            if val_db and val_flac and val_db != val_flac:
+                result["meta_mismatch"][meta_k] = {
+                    "db": db_raw,
+                    "flac": flac_raw,
+                }
 
     if missing_flac or result["meta_mismatch"]:
         result["is_consistent"] = False
@@ -220,7 +281,8 @@ def main():
             sys.exit(0)
 
         detail_query = """
-            SELECT id, filepath, audio_hash, meta, features, predictions 
+            SELECT id, filepath, audio_hash, meta, features, predictions,
+                   track_number, harmonics, album_artist, album, artist, title
             FROM raw.library_flac 
             WHERE (filepath = ANY(%s) OR REPLACE(filepath, '/', '\\') = ANY(%s) OR REPLACE(filepath, '\\', '/') = ANY(%s))
             ORDER BY filepath, id ASC
@@ -231,7 +293,12 @@ def main():
         rows = cur.fetchall()
     else:
         logger.info("DB から対象 FLAC ファイル一覧を取得中...")
-        query = "SELECT id, filepath, audio_hash, meta, features, predictions FROM raw.library_flac ORDER BY filepath, id ASC"
+        query = """
+            SELECT id, filepath, audio_hash, meta, features, predictions,
+                   track_number, harmonics, album_artist, album, artist, title
+            FROM raw.library_flac
+            ORDER BY id ASC
+        """
         if args.limit > 0:
             query += f" LIMIT {args.limit}"
         cur.execute(query)

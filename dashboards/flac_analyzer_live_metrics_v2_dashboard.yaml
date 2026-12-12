@@ -1,0 +1,2530 @@
+apiVersion: dashboard.grafana.app/v2
+kind: Dashboard
+metadata:
+  name: flac-analyzer-live-metrics-v2
+spec:
+  annotations:
+  - kind: AnnotationQuery
+    spec:
+      builtIn: true
+      enable: true
+      hide: true
+      iconColor: rgba(0, 211, 255, 1)
+      name: Annotations & Alerts
+      query:
+        datasource:
+          name: -- Grafana --
+        group: grafana
+        kind: DataQuery
+        spec: {}
+        version: v0
+  cursorSync: 'Off'
+  description: FLAC Analyzer 現在取得可能な全50種 analyzer_* メトリクス＋Go/Process/Loki を網羅した新規ダッシュボード（既存ダッシュボード非置換）
+  editable: true
+  elements:
+    panel-1:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_tasks_per_minute
+                    format: time_series
+                    range: true
+                    legendFormat: Tracks/min
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_files_per_minute
+                    format: time_series
+                    range: true
+                    legendFormat: Files/min
+                  version: v0
+                refId: B
+            queryOptions: {}
+            transformations: []
+        description: 1分間あたりの処理完了トラック数およびファイル数
+        id: 1
+        links: []
+        title: 🎵 処理速度 (Tracks / Files / min)
+        vizConfig:
+          group: stat
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: thresholds
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: red
+                    value: 0
+                  - color: yellow
+                    value: 1
+                  - color: green
+                    value: 3
+                  - color: super-light-green
+                    value: 6
+                unit: short
+                decimals: 1
+              overrides: []
+            options:
+              colorMode: value
+              graphMode: area
+              justifyMode: auto
+              orientation: auto
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                - lastNotNull
+                fields: ''
+                values: false
+              showPercentChange: false
+              textMode: value_and_name
+              wideLayout: true
+          version: 13.1.1
+    panel-2:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_avg_task_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: Track平均
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_avg_file_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: File平均
+                  version: v0
+                refId: B
+            queryOptions: {}
+            transformations: []
+        description: 1曲平均所要時間および1ファイル平均所要時間 (EMA)
+        id: 2
+        links: []
+        title: ⏱️ 平均処理時間 (Track / File)
+        vizConfig:
+          group: stat
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: thresholds
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                  - color: yellow
+                    value: 45
+                  - color: orange
+                    value: 90
+                  - color: red
+                    value: 180
+                unit: s
+                decimals: 1
+              overrides: []
+            options:
+              colorMode: value
+              graphMode: area
+              justifyMode: auto
+              orientation: auto
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                - lastNotNull
+                fields: ''
+                values: false
+              showPercentChange: false
+              textMode: value_and_name
+              wideLayout: true
+          version: 13.1.1
+    panel-3:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_eta_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: ETA
+                  version: v0
+                refId: A
+            queryOptions: {}
+            transformations: []
+        description: 現在スループットに基づく全待機タスク完了までの推定時間
+        id: 3
+        links: []
+        title: ⏳ 残り推定時間 (ETA)
+        vizConfig:
+          group: stat
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: thresholds
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                  - color: yellow
+                    value: 86400
+                  - color: orange
+                    value: 604800
+                  - color: red
+                    value: 2592000
+                unit: s
+                decimals: 0
+              overrides: []
+            options:
+              colorMode: value
+              graphMode: area
+              justifyMode: auto
+              orientation: auto
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                - lastNotNull
+                fields: ''
+                values: false
+              showPercentChange: false
+              textMode: value
+              wideLayout: true
+          version: 13.1.1
+    panel-4:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: round(analyzer_eta_seconds / clamp_min(analyzer_avg_task_duration_seconds,
+                      0.001))
+                    format: time_series
+                    range: true
+                    legendFormat: 推定残りキュー (ETA逆算)
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_queue_length
+                    format: time_series
+                    range: true
+                    legendFormat: 生 analyzer_queue_length
+                  version: v0
+                refId: B
+            queryOptions: {}
+            transformations: []
+        description: 現状 analyzer_queue_length は unbuffered channel のため 0 張り付き。ETA
+          / 平均トラック時間で SQLite 待機件数を推定表示し生値も併記
+        id: 4
+        links: []
+        title: 📋 推定残りキュー (ETA逆算) / 生Queue長
+        vizConfig:
+          group: stat
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: thresholds
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                  - color: yellow
+                    value: 1000
+                  - color: orange
+                    value: 20000
+                  - color: red
+                    value: 50000
+                unit: short
+                decimals: 0
+              overrides: []
+            options:
+              colorMode: value
+              graphMode: area
+              justifyMode: auto
+              orientation: auto
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                - lastNotNull
+                fields: ''
+                values: false
+              showPercentChange: false
+              textMode: value_and_name
+              wideLayout: true
+          version: 13.1.1
+    panel-5:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_active_workers
+                    format: time_series
+                    range: true
+                    legendFormat: Active Workers
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_demucs_slots_in_use
+                    format: time_series
+                    range: true
+                    legendFormat: Demucs In-Use
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_demucs_dynamic_limit
+                    format: time_series
+                    range: true
+                    legendFormat: Demucs Limit
+                  version: v0
+                refId: C
+            queryOptions: {}
+            transformations: []
+        description: 稼働中ワーカー数、Demucs 実行枠使用数、動的並列上限
+        id: 5
+        links: []
+        title: ⚙️ 稼働ワーカー / Demucs 並列枠
+        vizConfig:
+          group: stat
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: thresholds
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: blue
+                    value: 0
+                  - color: green
+                    value: 1
+                unit: short
+                decimals: 0
+              overrides: []
+            options:
+              colorMode: value
+              graphMode: none
+              justifyMode: auto
+              orientation: auto
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                - lastNotNull
+                fields: ''
+                values: false
+              showPercentChange: false
+              textMode: value_and_name
+              wideLayout: true
+          version: 13.1.1
+    panel-6:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: sum(analyzer_tasks_total{status="success"})
+                    format: time_series
+                    range: true
+                    legendFormat: Tracks Success
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: sum(analyzer_files_total{status="success"})
+                    format: time_series
+                    range: true
+                    legendFormat: Files Success
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: sum(analyzer_tasks_total{status="retry_pending"})
+                    format: time_series
+                    range: true
+                    legendFormat: Retry Pending (累計)
+                  version: v0
+                refId: C
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_errors_total
+                    format: time_series
+                    range: true
+                    legendFormat: Errors
+                  version: v0
+                refId: D
+            queryOptions: {}
+            transformations: []
+        description: 完了トラック数・完了ファイル数・retry_pending 累計・エラー累計
+        id: 6
+        links: []
+        title: ✅ 累計実績 / リトライ / エラー
+        vizConfig:
+          group: stat
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: thresholds
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: short
+                decimals: 0
+              overrides:
+              - matcher:
+                  id: byName
+                  options: Retry Pending (累計)
+                properties:
+                - id: thresholds
+                  value:
+                    mode: absolute
+                    steps:
+                    - color: green
+                      value: 0
+                    - color: yellow
+                      value: 100
+                    - color: orange
+                      value: 1000
+              - matcher:
+                  id: byName
+                  options: Errors
+                properties:
+                - id: thresholds
+                  value:
+                    mode: absolute
+                    steps:
+                    - color: green
+                      value: 0
+                    - color: red
+                      value: 1
+            options:
+              colorMode: value
+              graphMode: none
+              justifyMode: auto
+              orientation: auto
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                - lastNotNull
+                fields: ''
+                values: false
+              showPercentChange: false
+              textMode: value_and_name
+              wideLayout: true
+          version: 13.1.1
+    panel-10:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_tasks_per_minute
+                    format: time_series
+                    range: true
+                    legendFormat: 処理速度 (tracks/min)
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_files_per_minute
+                    format: time_series
+                    range: true
+                    legendFormat: 処理速度 (files/min)
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_avg_task_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: 所要時間 EMA (秒)
+                  version: v0
+                refId: C
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_last_task_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: 所要時間 直近 (秒)
+                  version: v0
+                refId: D
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (le) (rate(analyzer_task_duration_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: 所要時間 P95 (秒)
+                  version: v0
+                refId: E
+            queryOptions: {}
+            transformations: []
+        description: スループット (tracks/min, files/min) とトラック処理時間 (EMA / 直近 / P95)
+        id: 10
+        links: []
+        title: 📈 処理速度 ＆ トラック所要時間 (Throughput & Track Latency)
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: 処理数 / 分
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: short
+              overrides:
+              - matcher:
+                  id: byRegexp
+                  options: /所要時間/
+                properties:
+                - id: custom.axisPlacement
+                  value: right
+                - id: custom.axisLabel
+                  value: 所要時間 (秒)
+                - id: unit
+                  value: s
+                - id: custom.lineStyle
+                  value:
+                    dash:
+                    - 8
+                    - 6
+                    fill: dash
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-11:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_avg_file_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: ファイル所要時間 EMA (秒)
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_last_file_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: ファイル所要時間 直近 (秒)
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (le) (rate(analyzer_file_duration_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: ファイル所要時間 P95 (秒)
+                  version: v0
+                refId: C
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: rate(analyzer_tasks_total{status="retry_pending"}[5m]) *
+                      60
+                    format: time_series
+                    range: true
+                    legendFormat: Retry Pending 発生/分
+                  version: v0
+                refId: D
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: rate(analyzer_files_total{status="success"}[5m]) * 60
+                    format: time_series
+                    range: true
+                    legendFormat: ファイル完了/分 (rate)
+                  version: v0
+                refId: E
+            queryOptions: {}
+            transformations: []
+        description: ファイル全体の所要時間 (EMA / 直近 / P95) と 5分間完了/リトライ発生ペース
+        id: 11
+        links: []
+        title: 💿 ファイル単位所要時間 ＆ 完了・リトライレート
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ファイル所要時間 (秒)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: s
+              overrides:
+              - matcher:
+                  id: byRegexp
+                  options: /\/分/
+                properties:
+                - id: custom.axisPlacement
+                  value: right
+                - id: custom.axisLabel
+                  value: 件数 / 分
+                - id: unit
+                  value: short
+                - id: custom.lineStyle
+                  value:
+                    dash:
+                    - 8
+                    - 6
+                    fill: dash
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-20:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_last_stage_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: '{{stage}} (last)'
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (stage, le) (rate(analyzer_stage_duration_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: '{{stage}} (p95)'
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (le) (rate(analyzer_shm_alloc_duration_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: shm_alloc (p95)
+                  version: v0
+                refId: C
+            queryOptions: {}
+            transformations: []
+        description: 各パイプラインステージの直近時間・P95 および SHM 割当 P95（ハードコードフィルタ撤廃で daemon_extract
+          も表示）
+        id: 20
+        links: []
+        title: '🔍 ステージ別所要時間 (全ステージ: daemon_extract 含む)'
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: 所要時間 (秒)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: s
+              overrides: []
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-21:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_python_last_stage_duration_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: '{{component}}/{{step}} (last)'
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (component, step, le) (rate(analyzer_python_stage_duration_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: '{{component}}/{{step}} (p95)'
+                  version: v0
+                refId: B
+            queryOptions: {}
+            transformations: []
+        description: Python ワーカー内部サブステップごとの直近時間と P95
+        id: 21
+        links: []
+        title: 🐍 Python 内部ステッププロファイル (demucs / harmonics / tagger / hash)
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: 所要時間 (秒)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: s
+              overrides: []
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-30:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_demucs_daemon_pool_size
+                    format: time_series
+                    range: true
+                    legendFormat: Daemon Pool Size
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_demucs_daemon_active_slots
+                    format: time_series
+                    range: true
+                    legendFormat: Daemon Active Slots
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_demucs_slots_in_use
+                    format: time_series
+                    range: true
+                    legendFormat: Demucs Slots In Use
+                  version: v0
+                refId: C
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_demucs_dynamic_limit
+                    format: time_series
+                    range: true
+                    legendFormat: Demucs Dynamic Limit
+                  version: v0
+                refId: D
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_demucs_queue_waiters
+                    format: time_series
+                    range: true
+                    legendFormat: Demucs Queue Waiters
+                  version: v0
+                refId: E
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_tensor_queue_waiters
+                    format: time_series
+                    range: true
+                    legendFormat: Tensor Queue Waiters
+                  version: v0
+                refId: F
+            queryOptions: {}
+            transformations: []
+        description: Demucs 常駐プールサイズ・稼働スロット・動的並列上限・Demucs/Tensor 待機ワーカー数
+        id: 30
+        links: []
+        title: 🎛️ Demucs デーモンプール ＆ 待機ワーカー数
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: スロット / ワーカー数
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: short
+              overrides: []
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-31:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_last_demucs_wait_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: Demucs Wait (last)
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_last_tensor_wait_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: Tensor Wait (last)
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_last_gpu_wait_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: GPU Wait (last)
+                  version: v0
+                refId: C
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_last_gatekeeper_wait_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: Gatekeeper Wait (last)
+                  version: v0
+                refId: D
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (le) (rate(analyzer_demucs_wait_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: Demucs Wait (p95)
+                  version: v0
+                refId: E
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (le) (rate(analyzer_tensor_wait_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: Tensor Wait (p95)
+                  version: v0
+                refId: F
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (le) (rate(analyzer_gpu_wait_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: GPU Wait (p95)
+                  version: v0
+                refId: G
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: histogram_quantile(0.95, sum by (le) (rate(analyzer_gatekeeper_wait_seconds_bucket[5m])))
+                    format: time_series
+                    range: true
+                    legendFormat: Gatekeeper Wait (p95)
+                  version: v0
+                refId: H
+            queryOptions: {}
+            transformations: []
+        description: 各リソースセマフォおよび Gatekeeper での直近待機時間と P95
+        id: 31
+        links: []
+        title: ⏳ リソース待機時間 (Demucs / Tensor / GPU / Gatekeeper)
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: 待機時間 (秒)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: s
+              overrides: []
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-40:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_dedicated_total_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Dedicated Total
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_dedicated_used_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Dedicated Used
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_dedicated_available_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Dedicated Available
+                  version: v0
+                refId: C
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_shared_used_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Shared Used
+                  version: v0
+                refId: D
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_total_committed_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Total Committed
+                  version: v0
+                refId: E
+            queryOptions: {}
+            transformations: []
+        description: 専用 VRAM 総量・使用量・検証済み空き容量、共有 GPU メモリ、総コミットメモリ
+        id: 40
+        links: []
+        title: 🎮 GPU VRAM 内訳 (Dedicated / Shared / Committed)
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: VRAM (Bytes)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: bytes
+              overrides: []
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-41:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_utilization_percent
+                    format: time_series
+                    range: true
+                    legendFormat: GPU Utilization (%)
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_sample_age_seconds
+                    format: time_series
+                    range: true
+                    legendFormat: Sample Age (s)
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_throttle_events_total
+                    format: time_series
+                    range: true
+                    legendFormat: Throttle Events (累計)
+                  version: v0
+                refId: C
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_dedicated_valid
+                    format: time_series
+                    range: true
+                    legendFormat: 'Valid: Dedicated'
+                  version: v0
+                refId: D
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_dedicated_available_valid
+                    format: time_series
+                    range: true
+                    legendFormat: 'Valid: Available'
+                  version: v0
+                refId: E
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_shared_valid
+                    format: time_series
+                    range: true
+                    legendFormat: 'Valid: Shared'
+                  version: v0
+                refId: F
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_committed_valid
+                    format: time_series
+                    range: true
+                    legendFormat: 'Valid: Committed'
+                  version: v0
+                refId: G
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_utilization_valid
+                    format: time_series
+                    range: true
+                    legendFormat: 'Valid: Utilization'
+                  version: v0
+                refId: H
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_gpu_dedicated_capacity_source
+                    format: time_series
+                    range: true
+                    legendFormat: Capacity Source
+                  version: v0
+                refId: I
+            queryOptions: {}
+            transformations: []
+        description: GPU 使用率、サンプル経過秒、スロットル累計、各テレメトリ有効フラグ (0/1) と容量ソース
+        id: 41
+        links: []
+        title: 🩺 GPU 使用率・スロットル・テレメトリ鮮度 ＆ 有効フラグ
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: GPU 使用率 (%)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: percent
+              overrides:
+              - matcher:
+                  id: byRegexp
+                  options: /(Sample Age|Throttle|Valid:|Capacity Source)/
+                properties:
+                - id: custom.axisPlacement
+                  value: right
+                - id: custom.axisLabel
+                  value: フラグ / 秒 / 回数
+                - id: unit
+                  value: short
+                - id: custom.lineStyle
+                  value:
+                    dash:
+                    - 8
+                    - 6
+                    fill: dash
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-50:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_ram_available_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Available RAM
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: process_resident_memory_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Orchestrator RSS
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_disk_free_bytes
+                    format: time_series
+                    range: true
+                    legendFormat: Disk Free
+                  version: v0
+                refId: C
+            queryOptions: {}
+            transformations: []
+        description: 空き RAM、Orchestrator プロセス RSS、キュー/一時領域ディスク空き容量
+        id: 50
+        links: []
+        title: 💾 システムメモリ ＆ ディスク残量
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: 容量 (Bytes)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: bytes
+              overrides: []
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-51:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: rate(process_cpu_seconds_total[1m]) * 100
+                    format: time_series
+                    range: true
+                    legendFormat: CPU Usage (%)
+                  version: v0
+                refId: A
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: go_goroutines
+                    format: time_series
+                    range: true
+                    legendFormat: Goroutines
+                  version: v0
+                refId: B
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: go_threads
+                    format: time_series
+                    range: true
+                    legendFormat: OS Threads
+                  version: v0
+                refId: C
+            queryOptions: {}
+            transformations: []
+        description: Orchestrator CPU 使用率、Goroutines 数、OS スレッド数
+        id: 51
+        links: []
+        title: ⚡ プロセス CPU 負荷 ＆ Go ランタイム
+        vizConfig:
+          group: timeseries
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: CPU (%)
+                  axisPlacement: left
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 12
+                  gradientMode: opacity
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: true
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+                thresholds:
+                  mode: absolute
+                  steps:
+                  - color: green
+                    value: 0
+                unit: percent
+              overrides:
+              - matcher:
+                  id: byRegexp
+                  options: /(Goroutines|OS Threads)/
+                properties:
+                - id: custom.axisPlacement
+                  value: right
+                - id: custom.axisLabel
+                  value: 本数
+                - id: unit
+                  value: short
+                - id: custom.lineStyle
+                  value:
+                    dash:
+                    - 8
+                    - 6
+                    fill: dash
+            options:
+              annotations:
+                clustering: -1
+                multiLane: false
+              legend:
+                calcs:
+                - lastNotNull
+                - mean
+                - max
+                displayMode: table
+                enableFacetedFilter: false
+                overflow: ellipsis
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: desc
+          version: 13.1.1
+    panel-52:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_victoriametrics}
+                  group: victoriametrics-metrics-datasource
+                  kind: DataQuery
+                  spec:
+                    editorMode: code
+                    expr: analyzer_avg_stage_duration_seconds > 0
+                    format: time_series
+                    range: false
+                    legendFormat: '{{stage}}'
+                    exemplar: false
+                    instant: true
+                  version: v0
+                refId: A
+            queryOptions: {}
+            transformations: []
+        description: 全ステージ（daemon_extract を含む）の平均所要時間構成比
+        id: 52
+        links: []
+        title: 🍰 ステージ別平均処理時間比率 (全ステージ)
+        vizConfig:
+          group: piechart
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults:
+                color:
+                  fixedColor: '#73BF69'
+                  mode: palette-classic
+                custom:
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                noValue: '...'
+                unit: s
+              overrides: []
+            options:
+              displayLabels:
+              - percent
+              legend:
+                displayMode: table
+                overflow: ellipsis
+                placement: right
+                showLegend: true
+                values:
+                - value
+                - percent
+              pieType: donut
+              reduceOptions:
+                calcs:
+                - lastNotNull
+                fields: ''
+                values: false
+              sort: desc
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+          version: 13.1.1
+    panel-60:
+      kind: Panel
+      spec:
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+            - kind: PanelQuery
+              spec:
+                hidden: false
+                query:
+                  datasource:
+                    name: ${db_loki}
+                  group: loki
+                  kind: DataQuery
+                  spec:
+                    direction: backward
+                    editorMode: code
+                    expr: '{source=~"(?i).*flac.*|.*analyzer.*|.*orchestrator.*"}
+                      |= "" | json | label_format computer="{{.computer}}", level="{{.level}}",
+                      message="{{.message}}"'
+                    legendFormat: computer, level, message
+                    queryType: range
+                  version: v0
+                refId: A
+            queryOptions: {}
+            transformations: []
+        description: Orchestrator および各ワーカープロセスのリアルタイムログ
+        id: 60
+        links: []
+        title: 📋 Analyzer 実行ログ (Loki Stream)
+        vizConfig:
+          group: logs
+          kind: VizConfig
+          spec:
+            fieldConfig:
+              defaults: {}
+              overrides: []
+            options:
+              dedupStrategy: none
+              enableInfiniteScrolling: true
+              enableLogDetails: true
+              fontSize: small
+              prettifyLogMessage: false
+              showControls: true
+              showFieldSelector: false
+              showLabels: false
+              showLevel: true
+              showTime: true
+              sortOrder: Descending
+              syntaxHighlighting: true
+              timestampResolution: ms
+              unwrappedColumns: true
+              wrapLogMessage: false
+          version: 13.1.1
+  layout:
+    kind: GridLayout
+    spec:
+      items:
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-1
+          height: 4
+          width: 4
+          x: 0
+          y: 0
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-2
+          height: 4
+          width: 4
+          x: 4
+          y: 0
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-3
+          height: 4
+          width: 4
+          x: 8
+          y: 0
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-4
+          height: 4
+          width: 4
+          x: 12
+          y: 0
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-5
+          height: 4
+          width: 4
+          x: 16
+          y: 0
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-6
+          height: 4
+          width: 4
+          x: 20
+          y: 0
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-10
+          height: 8
+          width: 12
+          x: 0
+          y: 4
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-11
+          height: 8
+          width: 12
+          x: 12
+          y: 4
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-20
+          height: 8
+          width: 12
+          x: 0
+          y: 12
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-21
+          height: 8
+          width: 12
+          x: 12
+          y: 12
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-30
+          height: 8
+          width: 12
+          x: 0
+          y: 20
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-31
+          height: 8
+          width: 12
+          x: 12
+          y: 20
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-40
+          height: 8
+          width: 12
+          x: 0
+          y: 28
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-41
+          height: 8
+          width: 12
+          x: 12
+          y: 28
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-50
+          height: 8
+          width: 8
+          x: 0
+          y: 36
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-51
+          height: 8
+          width: 8
+          x: 8
+          y: 36
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-52
+          height: 8
+          width: 8
+          x: 16
+          y: 36
+      - kind: GridLayoutItem
+        spec:
+          element:
+            kind: ElementReference
+            name: panel-60
+          height: 8
+          width: 24
+          x: 0
+          y: 44
+  links: []
+  liveNow: false
+  preload: false
+  tags:
+  - flac-analyzer
+  - orchestrator
+  - audio
+  - victoriametrics
+  - live-metrics
+  - v2.2
+  timeSettings:
+    autoRefresh: 10s
+    autoRefreshIntervals:
+    - 5s
+    - 10s
+    - 30s
+    - 1m
+    - 5m
+    - 15m
+    - 30m
+    - 1h
+    - 2h
+    - 1d
+    fiscalYearStartMonth: 0
+    from: now-3h
+    hideTimepicker: false
+    timezone: Asia/Tokyo
+    to: now
+  title: 🎵 FLAC Analyzer - Live Metrics Full Observability (v2.2 / Non-Replacing)
+  variables:
+  - kind: DatasourceVariable
+    spec:
+      allowCustomValue: true
+      current:
+        text: victoriametrics-metrics-datasource
+        value: dfptek8zvsgzkd
+      hide: inControlsMenu
+      includeAll: false
+      label: db_victoriametrics
+      multi: false
+      name: db_victoriametrics
+      options: []
+      pluginId: victoriametrics-metrics-datasource
+      refresh: onDashboardLoad
+      regex: ''
+      skipUrlSync: false
+  - kind: DatasourceVariable
+    spec:
+      allowCustomValue: true
+      current:
+        text: loki
+        value: efptf4f0yu0hsf
+      hide: inControlsMenu
+      includeAll: false
+      label: db_loki
+      multi: false
+      name: db_loki
+      options: []
+      pluginId: loki
+      refresh: onDashboardLoad
+      regex: ''
+      skipUrlSync: false

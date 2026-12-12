@@ -69,20 +69,31 @@ def get_db_url(config: dict) -> str:
 
 def build_tags_for_file_group(file_rows: list[tuple]) -> dict[str, str]:
     """
-    同一 filepath に属するレコード群 (ID 昇順) から、
-    predictions (独立カラム), features, meta の 3 つのカラムから解析データを抽出し、
+    同一 filepath に属するレコード群 (track_number / ID 昇順) から、
+    predictions, features (mix/stereo含む), harmonics (v2.1/v2.2), meta の各カラムから解析データを抽出し、
     単一 FLAC 用、あるいは CUE トラック別 (CUE_TRACK01_, CUE_TRACK02_ ...) の
     完全な統合期待タグ辞書を生成しますわ！
     """
     all_expected_tags: dict[str, str] = {}
-    is_multi_track = len(file_rows) > 1
+    sorted_rows = sorted(
+        file_rows,
+        key=lambda r: (
+            r[6] if len(r) > 6 and isinstance(r[6], int) and r[6] > 0 else 10**9,
+            r[0] if len(r) > 0 else 0,
+        ),
+    )
+    is_multi_track = len(sorted_rows) > 1
 
-    for idx, row in enumerate(file_rows):
-        rec_id, filepath, audio_hash, meta, features, predictions = row
+    for idx, row in enumerate(sorted_rows):
+        rec_id, filepath, audio_hash, meta, features, predictions = row[:6]
+        track_number = row[6] if len(row) > 6 else None
+        harmonics = row[7] if len(row) > 7 else None
 
         tr_num = idx + 1
         if is_multi_track:
-            if isinstance(meta, dict):
+            if isinstance(track_number, int) and track_number > 0:
+                tr_num = track_number
+            elif isinstance(meta, dict):
                 tn = meta.get("tracknumber") or meta.get("TRACKNUMBER") or meta.get("track")
                 if tn:
                     try:
@@ -98,23 +109,33 @@ def build_tags_for_file_group(file_rows: list[tuple]) -> dict[str, str]:
         if isinstance(predictions, dict) and predictions:
             essentia_data = {"predictions": predictions}
 
-        # 2. features カラムからの Librosa および ONNX/Tensor 特徴量の算出
+        # 2. features カラムからの Librosa / Stereo / ONNX/Tensor 特徴量の算出
         librosa_data = {}
         tensor_feats = {}
         if isinstance(features, dict):
             mix_feat = features.get("mix", {})
-            scalars = mix_feat.get("scalars", {})
-            if not essentia_data and "predictions" in mix_feat:
-                essentia_data = {"predictions": mix_feat["predictions"]}
+            if isinstance(mix_feat, dict):
+                scalars = mix_feat.get("scalars", {})
+                if not essentia_data and "predictions" in mix_feat:
+                    essentia_data = {"predictions": mix_feat["predictions"]}
 
-            for k, v in mix_feat.items():
-                if k not in ("source", "scalars", "sequences", "predictions"):
-                    tensor_feats[k] = v
+                for k, v in mix_feat.items():
+                    if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics"):
+                        tensor_feats[k] = v
 
-            librosa_data = {"scalars": scalars}
+                librosa_data = {"scalars": scalars}
+                if isinstance(mix_feat.get("stereo"), dict):
+                    librosa_data["stereo"] = mix_feat["stereo"]
 
-        # predictions & features から計算・タグ生成
-        tr_tags = build_flac_tags(librosa_data, essentia_data, tensor_feats, prefix=prefix)
+        # predictions & features & harmonics から計算・タグ生成
+        harmonics_data = harmonics if isinstance(harmonics, dict) else None
+        tr_tags = build_flac_tags(
+            librosa_data,
+            essentia_data,
+            tensor_feats,
+            prefix=prefix,
+            harmonics_data=harmonics_data,
+        )
         all_expected_tags.update(tr_tags)
 
         # 3. meta カラム内からのフォールバックタグ吸い出し
@@ -230,9 +251,9 @@ def main():
             conn.close()
             sys.exit(0)
 
-        # predictions, features, meta をすべて SELECT 取得！
+        # predictions, features, meta, track_number, harmonics をすべて SELECT 取得！
         detail_query = """
-            SELECT id, filepath, audio_hash, meta, features, predictions 
+            SELECT id, filepath, audio_hash, meta, features, predictions, track_number, harmonics
             FROM raw.library_flac 
             WHERE (filepath = ANY(%s) OR REPLACE(filepath, '/', '\\') = ANY(%s) OR REPLACE(filepath, '\\', '/') = ANY(%s))
             ORDER BY filepath, id ASC
@@ -258,7 +279,7 @@ def main():
             sys.exit(0)
 
         detail_query = """
-            SELECT id, filepath, audio_hash, meta, features, predictions 
+            SELECT id, filepath, audio_hash, meta, features, predictions, track_number, harmonics
             FROM raw.library_flac 
             WHERE filepath = ANY(%s)
             ORDER BY filepath, id ASC

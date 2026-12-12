@@ -20,6 +20,7 @@ Pure Domain 計算と IO 副作用を厳格に分離して実装されており�
 """
 
 import argparse
+import copy
 import json
 import logging
 import os
@@ -136,24 +137,26 @@ def merge_jsonb_features_pure(
 
     Morphism: (ExistingFeatures, AdditionalFeatures) -> MergedFeatures
     """
-    merged = dict(existing_features)
+    merged = copy.deepcopy(existing_features) if isinstance(existing_features, dict) else {}
 
     # mix レベルのマージ
-    mix_data = merged.get("mix", {})
-    if isinstance(mix_data, dict):
-        mix_scalars = mix_data.get("scalars", {})
-        mix_sequences = mix_data.get("sequences", {})
+    mix_data = merged.get("mix")
+    if not isinstance(mix_data, dict):
+        mix_data = {}
 
-        if isinstance(mix_scalars, dict):
-            mix_scalars.update(additional_features.get("scalars", {}))
-            mix_data["scalars"] = mix_scalars
+    mix_scalars = mix_data.get("scalars")
+    if not isinstance(mix_scalars, dict):
+        mix_scalars = {}
+    mix_scalars.update(copy.deepcopy(additional_features.get("scalars", {})))
+    mix_data["scalars"] = mix_scalars
 
-        if isinstance(mix_sequences, dict):
-            mix_sequences.update(additional_features.get("sequences", {}))
-            mix_data["sequences"] = mix_sequences
+    mix_sequences = mix_data.get("sequences")
+    if not isinstance(mix_sequences, dict):
+        mix_sequences = {}
+    mix_sequences.update(copy.deepcopy(additional_features.get("sequences", {})))
+    mix_data["sequences"] = mix_sequences
 
-        merged["mix"] = mix_data
-
+    merged["mix"] = mix_data
     return merged
 
 
@@ -161,24 +164,54 @@ def merge_jsonb_features_pure(
 # 2. IO 副作用レイヤー (DB トランザクション & ファイル)
 # ─────────────────────────────────────────────
 def load_db_config() -> dict[str, Any]:
-    """config.toml から PostgreSQL 接続設定を読み込みますわ。"""
-    cfg_path = os.path.join(PROJECT_ROOT, "config.toml")
-    if not os.path.exists(cfg_path):
-        cfg_path = os.path.join(PROJECT_ROOT, "config.toml.example")
-
-    try:
+    """config.toml から PostgreSQL 接続設定（[database].url 優先、旧 [postgres] フォールバック）を読み込みますわ。"""
+    candidates = [
+        os.path.join(PROJECT_ROOT, "config.toml"),
+        os.path.join(os.path.dirname(__file__), "config.toml"),
+        os.path.join(os.getcwd(), "config.toml"),
+        os.path.join(PROJECT_ROOT, "config.toml.example"),
+    ]
+    cfg: dict[str, Any] = {}
+    for cfg_path in candidates:
+        if not os.path.exists(cfg_path):
+            continue
         try:
-            import tomllib
-            with open(cfg_path, "rb") as f:
-                cfg = tomllib.load(f)
-        except ImportError:
-            import tomli
-            with open(cfg_path, "rb") as f:
-                cfg = tomli.load(f)
-        return cfg.get("postgres", {})
-    except Exception as e:
-        logger.warning(f"config.toml の読み込みに失敗いたしました: {e}")
-        return {}
+            try:
+                import tomllib
+                with open(cfg_path, "rb") as f:
+                    cfg = tomllib.load(f)
+            except ImportError:
+                import tomli
+                with open(cfg_path, "rb") as f:
+                    cfg = tomli.load(f)
+            break
+        except Exception as e:
+            logger.warning(f"{cfg_path} の読み込みに失敗いたしました: {e}")
+
+    db_url = (
+        cfg.get("database", {}).get("url", "")
+        or os.environ.get("FLAC_DB_URL", "")
+        or os.environ.get("DATABASE_URL", "")
+    )
+    if db_url:
+        return {"url": db_url}
+    return cfg.get("postgres", {})
+
+
+def connect_postgres(db_cfg: dict[str, Any]):
+    """現在の config.toml ([database].url) または旧 [postgres] dict から PostgreSQL に接続しますわ。"""
+    import psycopg2
+
+    if db_cfg.get("url"):
+        return psycopg2.connect(db_cfg["url"])
+
+    return psycopg2.connect(
+        host=db_cfg.get("host", "localhost"),
+        port=db_cfg.get("port", 5432),
+        user=db_cfg.get("user", "postgres"),
+        password=db_cfg.get("password", ""),
+        dbname=db_cfg.get("dbname", "music_catalog"),
+    )
 
 
 def run_file_analysis(file_path: str, plugins: list[str] | None = None):
@@ -204,6 +237,28 @@ def run_file_analysis(file_path: str, plugins: list[str] | None = None):
     }, indent=2, ensure_ascii=False))
 
 
+def build_migration_select_query(
+    target_hash: str | None = None,
+    limit: int | None = None,
+) -> tuple[str, tuple[Any, ...]]:
+    """現在の raw.library_flac スキーマ (audio_hash, filepath, track_number, features) 向け SELECT を構築しますわ。"""
+    if target_hash:
+        return (
+            "SELECT audio_hash, filepath, track_number, features "
+            "FROM raw.library_flac WHERE audio_hash = %s",
+            (target_hash,),
+        )
+    query = (
+        "SELECT audio_hash, filepath, track_number, features "
+        "FROM raw.library_flac ORDER BY id ASC"
+    )
+    params: list[Any] = []
+    if limit is not None and limit > 0:
+        query += " LIMIT %s"
+        params.append(limit)
+    return query, tuple(params)
+
+
 def run_db_migration(
     dry_run: bool = False,
     limit: int | None = None,
@@ -212,39 +267,18 @@ def run_db_migration(
     plugins: list[str] | None = None,
 ):
     """PostgreSQL 内の既存レコードに対する差分マイグレーションを実行しますわ！"""
-    import psycopg2
     import psycopg2.extras
 
     db_cfg = load_db_config()
-    host = db_cfg.get("host", "localhost")
-    port = db_cfg.get("port", 5432)
-    user = db_cfg.get("user", "postgres")
-    password = db_cfg.get("password", "")
-    dbname = db_cfg.get("dbname", "music_catalog")
-
-    logger.info(f"{GREEN}PostgreSQL ({host}:{port}/{dbname}) に接続いたしますわ...{RESET}")
-    conn = psycopg2.connect(
-        host=host,
-        port=port,
-        user=user,
-        password=password,
-        dbname=dbname,
-    )
+    logger.info(f"{GREEN}PostgreSQL に接続いたしますわ...{RESET}")
+    conn = connect_postgres(db_cfg)
     conn.autocommit = False
 
     try:
-        with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             # 対象レコードの取得
-            if target_hash:
-                cur.execute(
-                    "SELECT track_hash, file_path, features FROM raw.library_flac WHERE track_hash = %s",
-                    (target_hash,)
-                )
-            else:
-                query = "SELECT track_hash, file_path, features FROM raw.library_flac"
-                if limit:
-                    query += f" LIMIT {limit}"
-                cur.execute(query)
+            query, params = build_migration_select_query(target_hash=target_hash, limit=limit)
+            cur.execute(query, params)
 
             rows = cur.fetchall()
             total_rows = len(rows)
@@ -256,16 +290,16 @@ def run_db_migration(
 
             updated_count = 0
             for idx, row in enumerate(rows, 1):
-                track_hash = row["track_hash"]
-                file_path = row["file_path"]
+                audio_hash = row["audio_hash"]
+                filepath = row["filepath"]
                 existing_feat = row["features"] or {}
 
-                if not os.path.exists(file_path):
-                    logger.warning(f"[{idx}/{total_rows}] 実ファイルが見つかりません ({file_path})。スキップいたします。")
+                if not filepath or not os.path.exists(filepath):
+                    logger.warning(f"[{idx}/{total_rows}] 実ファイルが見つかりません ({filepath})。スキップいたします。")
                     continue
 
                 try:
-                    y, sr = sf.read(file_path, dtype="float32")
+                    y, sr = sf.read(filepath, dtype="float32")
                     if y.ndim > 1:
                         y = np.mean(y, axis=-1)
 
@@ -273,16 +307,17 @@ def run_db_migration(
                     merged_feat = merge_jsonb_features_pure(existing_feat, add_feat)
 
                     if dry_run:
-                        logger.info(f"[DRY-RUN] [{idx}/{total_rows}] {track_hash} -> 差分マージ成功 (DB書き込みなし)")
+                        logger.info(f"[DRY-RUN] [{idx}/{total_rows}] {audio_hash} -> 差分マージ成功 (DB書き込みなし)")
                     else:
                         cur.execute(
                             """
                             UPDATE raw.library_flac
-                            SET features = %s,
+                            SET features = %s::jsonb,
+                                collected_at = CURRENT_TIMESTAMP,
                                 analyzed_at = CURRENT_TIMESTAMP
-                            WHERE track_hash = %s
+                            WHERE audio_hash = %s
                             """,
-                            (json.dumps(merged_feat), track_hash)
+                            (json.dumps(merged_feat), audio_hash)
                         )
                         updated_count += 1
 
@@ -291,7 +326,7 @@ def run_db_migration(
                             logger.info(f"{GREEN}[Commit] {updated_count} 件をコミットいたしましたわ！{RESET}")
 
                 except Exception as e:
-                    logger.exception(f"[{idx}/{total_rows}] {track_hash} 処理中に例外が発生いたしました: {e}")
+                    logger.exception(f"[{idx}/{total_rows}] {audio_hash} 処理中に例外が発生いたしました: {e}")
 
             if not dry_run and updated_count % batch_size != 0:
                 conn.commit()
@@ -312,7 +347,13 @@ def main():
     parser.add_argument("--file", type=str, help="単一FLACファイルを直接解析")
     parser.add_argument("--limit", type=int, help="マイグレーション対象レコード数の上限")
     parser.add_argument("--batch-size", type=int, default=100, help="DBコミットのバッチサイズ")
-    parser.add_argument("--track-hash", type=str, help="特定の track_hash のみを対象に指定")
+    parser.add_argument(
+        "--audio-hash",
+        "--track-hash",
+        dest="audio_hash",
+        type=str,
+        help="特定の audio_hash のみを対象に指定 (--track-hash は互換エイリアス)",
+    )
     parser.add_argument("--plugins", type=str, help="カンマ区切りのプラグイン名 (psychoacoustics,structure,voice_cpp,audio_cutoff_lufs)")
     args = parser.parse_args()
 
@@ -325,7 +366,7 @@ def main():
             dry_run=args.dry_run,
             limit=args.limit,
             batch_size=args.batch_size,
-            target_hash=args.track_hash,
+            target_hash=args.audio_hash,
             plugins=selected_plugins,
         )
     else:

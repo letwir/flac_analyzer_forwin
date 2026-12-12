@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS raw.library_flac (
     meta JSONB NOT NULL DEFAULT '{}'::jsonb,      -- アーティスト、アルバム、タイトル等の最新メタデータ
     features JSONB NOT NULL DEFAULT '{}'::jsonb,  -- 各ステムのLibrosa音響特徴量
     predictions JSONB NOT NULL DEFAULT '{}'::jsonb, -- Essentia分類結果 (mixのみ)
+    harmonics JSONB DEFAULT NULL,                 -- v2.1/v2.2 和声情報量・楽曲構造・ソロ検出
     collected_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP, -- 収集・更新検知日時
     analyzed_at TIMESTAMP WITH TIME ZONE -- 解析実行日時（解析をスキップした場合は更新されない）
 );
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS raw.library_flac_history (
     meta JSONB NOT NULL,
     features JSONB NOT NULL,
     predictions JSONB NOT NULL,
+    harmonics JSONB DEFAULT NULL,
     collected_at TIMESTAMP WITH TIME ZONE NOT NULL,
     analyzed_at TIMESTAMP WITH TIME ZONE,
     archived_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP -- 履歴化された日時
@@ -58,20 +60,27 @@ CREATE INDEX IF NOT EXISTS idx_library_flac_album ON raw.library_flac(album);
 CREATE INDEX IF NOT EXISTS idx_library_flac_artist ON raw.library_flac(artist);
 CREATE INDEX IF NOT EXISTS idx_library_flac_title ON raw.library_flac(title);
 
+-- v2.1/v2.2 未解析（harmonics IS NULL）高速抽出用部分インデックス
+CREATE INDEX IF NOT EXISTS idx_library_flac_harmonics_null
+ON raw.library_flac(id)
+WHERE harmonics IS NULL;
+
 -- 5. 履歴自動退避トリガーの実装
 CREATE OR REPLACE FUNCTION raw.archive_library_flac_history()
 RETURNS TRIGGER AS $$
 BEGIN
-    -- メタデータ(meta)や特徴量(features)に変更があった場合のみ履歴に残す
-    IF (OLD.meta IS DISTINCT FROM NEW.meta) OR (OLD.features IS DISTINCT FROM NEW.features) THEN
+    -- メタデータ(meta)・特徴量(features)・和声(harmonics)に変更があった場合のみ履歴に残す
+    IF (OLD.meta IS DISTINCT FROM NEW.meta)
+       OR (OLD.features IS DISTINCT FROM NEW.features)
+       OR (OLD.harmonics IS DISTINCT FROM NEW.harmonics) THEN
         INSERT INTO raw.library_flac_history (
             library_id, audio_hash, filepath, filename, track_number, 
             album_artist, album, artist, title,
-            meta, features, predictions, collected_at, analyzed_at
+            meta, features, predictions, harmonics, collected_at, analyzed_at
         ) VALUES (
             OLD.id, OLD.audio_hash, OLD.filepath, OLD.filename, OLD.track_number, 
             OLD.album_artist, OLD.album, OLD.artist, OLD.title,
-            OLD.meta, OLD.features, OLD.predictions, OLD.collected_at, OLD.analyzed_at
+            OLD.meta, OLD.features, OLD.predictions, OLD.harmonics, OLD.collected_at, OLD.analyzed_at
         );
     END IF;
     RETURN NEW;

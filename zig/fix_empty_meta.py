@@ -66,6 +66,26 @@ def extract_vorbis_meta(filepath: str) -> dict:
             vorbis_meta[key_lower] = val_list
     return vorbis_meta
 
+def _first_meta_str(meta_dict: dict, *keys: str) -> str | None:
+    for key in keys:
+        val = meta_dict.get(key)
+        if isinstance(val, list):
+            val = val[0] if val else ""
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def extract_flattened_columns(meta_dict: dict) -> dict[str, str | None]:
+    """meta JSONB から現行 raw.library_flac の平坦化検索カラムを抽出いたしますの。"""
+    return {
+        "album_artist": _first_meta_str(meta_dict, "albumartist", "album_artist"),
+        "album": _first_meta_str(meta_dict, "album"),
+        "artist": _first_meta_str(meta_dict, "artist"),
+        "title": _first_meta_str(meta_dict, "title"),
+    }
+
+
 def main():
     setup_logger()
     logger = logging.getLogger("FixMetaBatch")
@@ -92,7 +112,7 @@ def main():
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             query = """
-                SELECT audio_hash, filepath, filename, track_number, title, artist, album 
+                SELECT audio_hash, filepath, filename, track_number, album_artist, album, artist, title
                 FROM raw.library_flac 
                 WHERE meta IS NULL OR meta = '{}'::jsonb OR meta = 'null'::jsonb
                 ORDER BY analyzed_at DESC NULLS LAST
@@ -117,7 +137,12 @@ def main():
 
         update_query = """
             UPDATE raw.library_flac 
-            SET meta = %s
+            SET meta = %s,
+                album_artist = COALESCE(NULLIF(album_artist, ''), %s),
+                album = COALESCE(NULLIF(album, ''), %s),
+                artist = COALESCE(NULLIF(artist, ''), %s),
+                title = COALESCE(NULLIF(title, ''), %s),
+                collected_at = CURRENT_TIMESTAMP
             WHERE audio_hash = %s
         """
 
@@ -138,8 +163,19 @@ def main():
                         skipped_count += 1
                         continue
 
+                    flat = extract_flattened_columns(meta_dict)
                     if not args.dry_run:
-                        cur.execute(update_query, (psycopg2.extras.Json(meta_dict), audio_hash))
+                        cur.execute(
+                            update_query,
+                            (
+                                psycopg2.extras.Json(meta_dict),
+                                flat["album_artist"],
+                                flat["album"],
+                                flat["artist"],
+                                flat["title"],
+                                audio_hash,
+                            ),
+                        )
                     
                     updated_count += 1
 
