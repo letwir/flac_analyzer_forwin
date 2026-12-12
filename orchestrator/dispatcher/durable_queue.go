@@ -54,7 +54,28 @@ func (d *Dispatcher) taskFeeder() {
 			readyWorkers = d.fillTaskQueue(readyWorkers)
 		case <-ticker.C:
 			readyWorkers = d.fillTaskQueue(readyWorkers)
+			d.refreshQueueLengthMetric()
 		}
+	}
+}
+
+func (d *Dispatcher) publishQueueLength(waiting int) {
+	if waiting < 0 {
+		waiting = 0
+	}
+	if d.statsTracker != nil {
+		d.statsTracker.SetQueueLength(waiting)
+		return
+	}
+	metrics.AnalyzerQueueLength.Set(float64(waiting))
+}
+
+func (d *Dispatcher) refreshQueueLengthMetric() {
+	if d.db == nil {
+		return
+	}
+	if waiting, err := d.db.CountWaitingTasks(); err == nil {
+		d.publishQueueLength(int(waiting))
 	}
 }
 
@@ -125,7 +146,6 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 		}
 		select {
 		case d.taskQueue <- task:
-			metrics.AnalyzerQueueLength.Inc()
 			readyWorkers--
 		case <-d.taskFeederCtx.Done():
 			d.releaseUnstartedTaskAdmission(task)
@@ -133,15 +153,7 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 			return readyWorkers
 		}
 	}
-	if d.statsTracker != nil {
-		if waiting, err := d.db.CountWaitingTasks(); err == nil {
-			queued := int(waiting) - int(atomic.LoadInt32(&d.activeTaskCount))
-			if queued < 0 {
-				queued = 0
-			}
-			d.statsTracker.SetQueueLength(queued)
-		}
-	}
+	d.refreshQueueLengthMetric()
 	if len(d.taskQueue) == 0 && atomic.LoadInt32(&d.activeTaskCount) == 0 && d.cpuDaemonPool != nil {
 		d.cpuDaemonPool.TrimIdle(1)
 	}
@@ -219,10 +231,7 @@ func (d *Dispatcher) markTaskMaybeRetry(workerID int, task TaskPayload, attempts
 	if err := d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailedMaybeRetry, reason); err != nil {
 		d.LogError("[TaskFeeder] Failed to mark retryable task %s track %d: %v", task.FlacPath, task.TrackNumber, err)
 	}
-	metrics.AnalyzerQueueLength.Dec()
 	metrics.AnalyzerTasksTotal.WithLabelValues("retry_pending").Inc()
-	if d.statsTracker != nil {
-		d.statsTracker.SetQueueLength(len(d.taskQueue))
-	}
+	d.refreshQueueLengthMetric()
 	d.LogWarn("[W-%d] [Gatekeeper] %s", workerID, reason)
 }

@@ -17,7 +17,7 @@ WITH requested(filepath_key, track_number) AS (
 )
 SELECT library.id, library.filepath, COALESCE(library.track_number, 1),
 	library.audio_hash, library.meta, library.features, library.predictions,
-	library.analyzed_at, library.xmin::text::bigint
+	COALESCE(library.harmonics::text, ''), library.analyzed_at, library.xmin::text::bigint
 FROM raw.library_flac AS library
 JOIN requested
 	ON lower(replace(library.filepath, '/', E'\\')) = requested.filepath_key
@@ -60,9 +60,9 @@ func (l databaseAnalysisSnapshotLookup) Lookup(ctx context.Context, requested []
 	result := make([]analysisSnapshotRow, 0, len(requested))
 	for rows.Next() {
 		var row analysisSnapshotRow
-		var path, meta, features, predictions string
+		var path, meta, features, predictions, harmonics string
 		var track int
-		if err := rows.Scan(&row.snapshot.RowID, &path, &track, &row.snapshot.AudioHash, &meta, &features, &predictions, &row.snapshot.AnalyzedAt, &row.snapshot.RowVersion); err != nil {
+		if err := rows.Scan(&row.snapshot.RowID, &path, &track, &row.snapshot.AudioHash, &meta, &features, &predictions, &harmonics, &row.snapshot.AnalyzedAt, &row.snapshot.RowVersion); err != nil {
 			return nil, fmt.Errorf("scan PostgreSQL analysis snapshot: %w", err)
 		}
 		row.key, err = newUnregTrackKey(path, track)
@@ -73,6 +73,9 @@ func (l databaseAnalysisSnapshotLookup) Lookup(ctx context.Context, requested []
 		row.snapshot.Meta = json.RawMessage(meta)
 		row.snapshot.Features = json.RawMessage(features)
 		row.snapshot.Predictions = json.RawMessage(predictions)
+		if harmonics != "" {
+			row.snapshot.Harmonics = json.RawMessage(harmonics)
+		}
 		result = append(result, row)
 	}
 	if err := rows.Err(); err != nil {

@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// AnalysisSchemaVersion is persisted in meta and invalidates incomplete legacy rows.
-const AnalysisSchemaVersion = 1
+// AnalysisSchemaVersion and RequiredHarmonicsSchemaVersion are loaded from
+// repo-root schema_versions.toml in schema_versions.go (single source of truth).
 
 var requiredAnalysisStems = [...]string{"bass", "drums", "vocals", "other", "guitar", "piano"}
 
@@ -29,6 +29,7 @@ type AnalysisSnapshot struct {
 	Meta        json.RawMessage
 	Features    json.RawMessage
 	Predictions json.RawMessage
+	Harmonics   json.RawMessage
 	AnalyzedAt  *time.Time
 	RowVersion  uint64
 }
@@ -64,17 +65,33 @@ func DecideAnalysis(snapshot AnalysisSnapshot) AnalysisDecisionResult {
 	_ = mix
 	mixComplete := mixOK && len(predictions) > 0
 	stemsComplete := completeStemFeatures(features["demucs"])
+	harmonicsComplete := hasCompleteHarmonics(snapshot.Harmonics)
 
 	switch {
-	case mixComplete && stemsComplete:
+	case mixComplete && stemsComplete && harmonicsComplete:
 		return AnalysisDecisionResult{Decision: Skip, Reason: "complete", RowVersion: snapshot.RowVersion}
-	case !mixComplete && stemsComplete:
+	case mixComplete && stemsComplete && !harmonicsComplete:
+		return AnalysisDecisionResult{Decision: FullAnalysis, Reason: "harmonics_incomplete", RowVersion: snapshot.RowVersion}
+	case !mixComplete && stemsComplete && harmonicsComplete:
 		return AnalysisDecisionResult{Decision: MixOnly, Reason: "mix_incomplete", RowVersion: snapshot.RowVersion}
 	case mixComplete && !stemsComplete:
 		return AnalysisDecisionResult{Decision: StemsOnly, Reason: "stems_incomplete", RowVersion: snapshot.RowVersion}
 	default:
 		return AnalysisDecisionResult{Decision: FullAnalysis, Reason: "mix_and_stems_incomplete", RowVersion: snapshot.RowVersion}
 	}
+}
+
+func hasCompleteHarmonics(raw json.RawMessage) bool {
+	harmonics, ok := decodeJSONObject(raw)
+	if !ok {
+		return false
+	}
+	version, _ := harmonics["schema_version"].(string)
+	if version != RequiredHarmonicsSchemaVersion {
+		return false
+	}
+	_, summaryOK := harmonics["summary"].(map[string]any)
+	return summaryOK
 }
 
 func decodeJSONObject(raw json.RawMessage) (map[string]any, bool) {

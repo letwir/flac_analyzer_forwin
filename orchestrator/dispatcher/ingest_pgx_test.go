@@ -161,12 +161,47 @@ func TestValidateAnalysisWrite(t *testing.T) {
 	if err := validateAnalysisWrite(TaskPayload{}, "hash"); err == nil {
 		t.Fatal("missing preflight decision must be rejected")
 	}
-	task := TaskPayload{AnalysisDecision: StemsOnly, AnalysisRowID: 7, AnalysisAudioHash: "old"}
-	if err := validateAnalysisWrite(task, "new"); err == nil {
-		t.Fatal("changed source hash must be rejected")
+	if err := validateAnalysisWrite(TaskPayload{AnalysisDecision: FullAnalysis}, ""); err == nil {
+		t.Fatal("missing computed track hash must be rejected")
 	}
-	if err := validateAnalysisWrite(task, "old"); err != nil {
+	stemsTask := TaskPayload{AnalysisDecision: StemsOnly, AnalysisRowID: 7, AnalysisAudioHash: "old"}
+	if err := validateAnalysisWrite(stemsTask, "new"); err == nil {
+		t.Fatal("changed source hash on StemsOnly partial merge must be rejected")
+	}
+	mixTask := TaskPayload{AnalysisDecision: MixOnly, AnalysisRowID: 7, AnalysisAudioHash: "old"}
+	if err := validateAnalysisWrite(mixTask, "new"); err == nil {
+		t.Fatal("changed source hash on MixOnly partial merge must be rejected")
+	}
+	if err := validateAnalysisWrite(stemsTask, "old"); err != nil {
 		t.Fatalf("matching snapshot rejected: %v", err)
+	}
+	// FullAnalysis replaces all columns under xmin guard, allowing legacy v1 rows with old audio_hash to upgrade.
+	fullTask := TaskPayload{AnalysisDecision: FullAnalysis, AnalysisRowID: 7, AnalysisAudioHash: "legacy-v1-hash"}
+	if err := validateAnalysisWrite(fullTask, "current-v2-hash"); err != nil {
+		t.Fatalf("FullAnalysis legacy hash upgrade must be allowed: %v", err)
+	}
+}
+
+func TestPrepareIngestJSONUpgradesSchemaVersion(t *testing.T) {
+	payload := IngestPayload{
+		TrackHash: "0123456789abcdef0123456789abcdef",
+		Task: TaskPayload{
+			Title:       "Legacy Song",
+			TrackNumber: 1,
+		},
+		LibrosaJSON:  json.RawMessage(`{"meta":{"analysis_schema_version":1,"title":"Legacy Song"},"features":{"mix":{"bpm":120}}}`),
+		EssentiaJSON: json.RawMessage(`{"predictions":{"mood":0.5}}`),
+	}
+	metaRaw, _, _, err := prepareIngestJSON(payload)
+	if err != nil {
+		t.Fatalf("prepareIngestJSON failed: %v", err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(metaRaw, &meta); err != nil {
+		t.Fatalf("unmarshal meta: %v", err)
+	}
+	if int(meta["analysis_schema_version"].(float64)) != AnalysisSchemaVersion {
+		t.Fatalf("expected analysis_schema_version=%d, got %v", AnalysisSchemaVersion, meta["analysis_schema_version"])
 	}
 }
 

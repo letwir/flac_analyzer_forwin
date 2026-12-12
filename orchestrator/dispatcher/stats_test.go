@@ -59,9 +59,19 @@ func TestStatsTracker_QueueLengthAndETA(t *testing.T) {
 	st.avgTaskDurationSec = 10.0
 	st.SetQueueLength(5)
 
+	queueVal := testutil.ToFloat64(metrics.AnalyzerQueueLength)
+	if queueVal != 5.0 {
+		t.Errorf("expected AnalyzerQueueLength=5.0, got %f", queueVal)
+	}
+
 	etaVal := testutil.ToFloat64(metrics.AnalyzerEtaSeconds)
 	if etaVal != 50.0 {
 		t.Errorf("expected AnalyzerEtaSeconds=50.0, got %f", etaVal)
+	}
+
+	st.SetQueueLength(-3)
+	if got := testutil.ToFloat64(metrics.AnalyzerQueueLength); got != 0.0 {
+		t.Errorf("expected clamped AnalyzerQueueLength=0.0, got %f", got)
 	}
 }
 

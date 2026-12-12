@@ -66,6 +66,7 @@ func (f *fakeUnregLookup) Lookup(_ context.Context, requested []unregTrackKey) (
 					Meta:        []byte(fmt.Sprintf(`{"analysis_schema_version": %d}`, AnalysisSchemaVersion)),
 					Features:    []byte(`{"mix":{"feature":1},"demucs":{"vocals":{"f":1},"drums":{"f":1},"bass":{"f":1},"other":{"f":1},"guitar":{"f":1},"piano":{"f":1}}}`),
 					Predictions: []byte(`{"pred":1}`),
+					Harmonics:   []byte(fmt.Sprintf(`{"schema_version":%q,"summary":{}}`, RequiredHarmonicsSchemaVersion)),
 				},
 			})
 		}
@@ -298,6 +299,7 @@ func TestFilterUnregisteredSingleTasksScenarios(t *testing.T) {
 		Meta:        []byte(fmt.Sprintf(`{"analysis_schema_version": %d}`, AnalysisSchemaVersion)),
 		Features:    []byte(`{"mix":{"feature":1},"demucs":{"vocals":{"f":1},"drums":{"f":1},"bass":{"f":1},"other":{"f":1},"guitar":{"f":1},"piano":{"f":1}}}`),
 		Predictions: []byte(`{"pred":1}`),
+		Harmonics:   []byte(fmt.Sprintf(`{"schema_version":%q,"summary":{}}`, RequiredHarmonicsSchemaVersion)),
 	}
 	incompleteSnapshot := AnalysisSnapshot{
 		Exists:      true,

@@ -36,8 +36,8 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 	defer func() {
 		if d.statsTracker != nil {
 			d.statsTracker.RecordTaskCompletion(task.FlacPath, time.Since(taskStartTime), taskSuccess)
-			d.statsTracker.SetQueueLength(len(d.taskQueue))
 		}
+		d.refreshQueueLengthMetric()
 	}()
 	defer func() {
 		cleanupErr := cleanupThenRelease(func() error {
@@ -57,7 +57,6 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 		}
 	}()
 
-	metrics.AnalyzerQueueLength.Dec()
 	metrics.AnalyzerActiveWorkers.Inc()
 	defer metrics.AnalyzerActiveWorkers.Dec()
 
@@ -79,21 +78,38 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 	stems := stemsForAnalysisPlan(executionPlan)
 
 	// 1. Hash Calculation & Duplicate Detection
-	// Existing incomplete rows must follow their MixOnly/StemsOnly plan. The
-	// hash check remains the second safety net only for rows absent at preflight.
+	// Existing incomplete rows must follow their MixOnly/StemsOnly/FullAnalysis plan.
+	// For rows absent by filepath at preflight (e.g. renamed files), lookup by audio_hash:
+	// skip only if the existing row is complete under current schema; otherwise attach
+	// the existing row guard so guarded UPDATE upgrades it cleanly without insert conflict.
 	if currentCfg.SkipDupByHash && !task.Force && task.AnalysisRowID == 0 {
-		isDup, computedHash, hashErr := d.checkDuplicateHash(id, task)
+		isDup, computedHash, existingSnap, hashErr := d.checkDuplicateHash(id, task)
 		if hashErr != nil {
 			d.failTask(task, hashErr.Error())
 			return
 		}
 		trackHash = computedHash
 		if isDup {
-			d.LogInfo("[W-%d] [IO Monad] Skip processing: Hash %s already exists in PostgreSQL", id, trackHash)
+			d.LogInfo("[W-%d] [IO Monad] Skip processing: Hash %s already complete (schema v%d) in PostgreSQL", id, trackHash, AnalysisSchemaVersion)
 			d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusCompleted, "")
 			metrics.AnalyzerTasksTotal.WithLabelValues("success").Inc()
 			taskSuccess = true
 			return
+		}
+		if existingSnap.Exists {
+			decision := DecideAnalysis(existingSnap)
+			if decision.Decision != Skip {
+				task.AnalysisDecision = decision.Decision
+				task.AnalysisRowID = existingSnap.RowID
+				task.AnalysisRowVersion = existingSnap.RowVersion
+				task.AnalysisAudioHash = existingSnap.AudioHash
+				if updatedPlan, planErr := BuildAnalysisExecutionPlan(task.AnalysisDecision); planErr == nil {
+					executionPlan = updatedPlan
+					stems = stemsForAnalysisPlan(executionPlan)
+				}
+				d.LogInfo("[W-%d] [IO Monad] Hash %s matched legacy/incomplete row id=%d (%s); upgrading via %s",
+					id, trackHash, existingSnap.RowID, decision.Reason, task.AnalysisDecision)
+			}
 		}
 	}
 
@@ -214,8 +230,10 @@ func cleanupTaskResources(trackHash string, arenaSet **WorkerArenaSet) error {
 	return errors.Join(cleanupErrs...)
 }
 
-// checkDuplicateHash determines if the track audio hash already exists in PostgreSQL.
-func (d *Dispatcher) checkDuplicateHash(id int, task TaskPayload) (bool, string, error) {
+// checkDuplicateHash determines if the track audio hash already has a complete
+// current-schema row in PostgreSQL, and returns any incomplete existing row snapshot
+// so renamed legacy rows can be upgraded in place.
+func (d *Dispatcher) checkDuplicateHash(id int, task TaskPayload) (bool, string, AnalysisSnapshot, error) {
 	hashStageStart := time.Now()
 	isSingleTrack := task.StartSample == 0 && (task.EndSample <= 0 || task.EndSample == task.FileSize)
 	var trackHash string
@@ -239,7 +257,7 @@ func (d *Dispatcher) checkDuplicateHash(id int, task TaskPayload) (bool, string,
 		}, id, "HashCheck", logger.ColorCyan, true)
 
 		if scriptErr != nil {
-			return false, "", fmt.Errorf("hash calculation failed via worker_hash.py: %w", scriptErr)
+			return false, "", AnalysisSnapshot{}, fmt.Errorf("hash calculation failed via worker_hash.py: %w", scriptErr)
 		}
 
 		var hashResp struct {
@@ -249,16 +267,16 @@ func (d *Dispatcher) checkDuplicateHash(id int, task TaskPayload) (bool, string,
 			Message   string             `json:"message"`
 		}
 		if parseErr := json.Unmarshal([]byte(strings.TrimSpace(out)), &hashResp); parseErr != nil {
-			return false, "", fmt.Errorf("failed to parse worker_hash output: %w, output: %s", parseErr, out)
+			return false, "", AnalysisSnapshot{}, fmt.Errorf("failed to parse worker_hash output: %w, output: %s", parseErr, out)
 		}
 		if hashResp.Status != "success" {
-			return false, "", fmt.Errorf("worker_hash reported failure: %s", hashResp.Message)
+			return false, "", AnalysisSnapshot{}, fmt.Errorf("worker_hash reported failure: %s", hashResp.Message)
 		}
 		if hashResp.AudioHash == "" {
-			return false, "", fmt.Errorf("worker_hash returned empty hash")
+			return false, "", AnalysisSnapshot{}, fmt.Errorf("worker_hash returned empty hash")
 		}
 		if !isHex32(hashResp.AudioHash) {
-			return false, "", fmt.Errorf("worker_hash returned invalid hash (not 32 hex): %s", hashResp.AudioHash)
+			return false, "", AnalysisSnapshot{}, fmt.Errorf("worker_hash returned invalid hash (not 32 hex): %s", hashResp.AudioHash)
 		}
 
 		trackHash = hashResp.AudioHash
@@ -273,7 +291,7 @@ func (d *Dispatcher) checkDuplicateHash(id int, task TaskPayload) (bool, string,
 		d.statsTracker.RecordStageDuration("hash_check", time.Since(hashStageStart))
 	}
 
-	exists, dbErr := d.CheckHashExistsInPostgres(trackHash)
+	snap, dbErr := d.LookupAnalysisSnapshotByHash(trackHash)
 	if dbErr != nil {
 		d.LogWarn("[W-%d] Go PostgreSQL check error, trying ingester fallback: %v", id, dbErr)
 		checkOut, err := d.runPythonScript("ingester.py", []string{
@@ -287,12 +305,14 @@ func (d *Dispatcher) checkDuplicateHash(id int, task TaskPayload) (bool, string,
 				Exists bool `json:"exists"`
 			}
 			if parseErr := json.Unmarshal([]byte(strings.TrimSpace(checkOut)), &checkMeta); parseErr == nil {
-				exists = checkMeta.Exists
+				return checkMeta.Exists, trackHash, AnalysisSnapshot{}, nil
 			}
 		}
+		return false, trackHash, AnalysisSnapshot{}, nil
 	}
 
-	return exists, trackHash, nil
+	isComplete := snap.Exists && DecideAnalysis(snap).Decision == Skip
+	return isComplete, trackHash, snap, nil
 }
 
 // isHex32 validates that s is exactly 32 lowercase hexadecimal characters (MD5).

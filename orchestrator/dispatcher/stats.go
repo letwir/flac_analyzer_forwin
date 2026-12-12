@@ -269,11 +269,15 @@ func (st *StatsTracker) updateThroughputAndEta() {
 	}
 }
 
-// SetQueueLength updates current pending queue length.
+// SetQueueLength updates current pending queue length and exports analyzer_queue_length.
 func (st *StatsTracker) SetQueueLength(qLen int) {
+	if qLen < 0 {
+		qLen = 0
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.queueLength = qLen
+	metrics.AnalyzerQueueLength.Set(float64(qLen))
 	st.updateThroughputAndEta()
 }
 

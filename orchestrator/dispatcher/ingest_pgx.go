@@ -40,7 +40,13 @@ func validateAnalysisWrite(task TaskPayload, trackHash string) error {
 	if task.AnalysisDecision == "" {
 		return fmt.Errorf("missing analysis preflight decision")
 	}
-	if task.AnalysisRowID > 0 && trackHash != task.AnalysisAudioHash {
+	if trackHash == "" {
+		return fmt.Errorf("missing computed track hash")
+	}
+	// Partial merges (MixOnly / StemsOnly) must never mix features across different
+	// audio hashes. FullAnalysis replaces all analysis outputs atomically under xmin
+	// guard, so it may safely upgrade legacy v1 rows whose stored audio_hash differs.
+	if task.AnalysisRowID > 0 && task.AnalysisDecision != FullAnalysis && trackHash != task.AnalysisAudioHash {
 		return fmt.Errorf("analysis source hash changed after preflight")
 	}
 	return nil
@@ -185,13 +191,14 @@ func prepareIngestJSON(payload IngestPayload) (json.RawMessage, json.RawMessage,
 	for key, value := range map[string]any{
 		"title": payload.Task.Title, "artist": payload.Task.Artist,
 		"album": payload.Task.Album, "album_artist": payload.Task.AlbumArtist,
-		"track_number":            payload.Task.TrackNumber,
-		"analysis_schema_version": AnalysisSchemaVersion,
+		"track_number": payload.Task.TrackNumber,
 	} {
 		if _, exists := meta[key]; !exists {
 			meta[key] = value
 		}
 	}
+	// Always stamp current schema version so meta || $8::jsonb upgrades legacy rows.
+	meta["analysis_schema_version"] = AnalysisSchemaVersion
 	metaJSON, err = json.Marshal(meta)
 	return metaJSON, features, predictions, err
 }
@@ -297,7 +304,7 @@ func (d *Dispatcher) processIngestPayloadComplex(payload IngestPayload) {
 	task := payload.Task
 	if !ingestRes.Success {
 		if ingestRes.Conflict {
-			d.LogWarn("[IngestWorker] PostgreSQL row changed after preflight; retrying %s (Track %d)", task.FlacPath, task.TrackNumber)
+			d.LogWarn("[IngestWorker] PostgreSQL write conflict (%s); retrying %s (Track %d)", ingestRes.ErrorMessage, task.FlacPath, task.TrackNumber)
 			d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailedMaybeRetry, ingestRes.ErrorMessage)
 			metrics.AnalyzerTasksTotal.WithLabelValues("retry_pending").Inc()
 			return
@@ -359,6 +366,7 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 		if task.AnalysisRowID > 0 {
 			query = `
 				UPDATE raw.library_flac SET
+					audio_hash=CASE WHEN $11='full' THEN $16 ELSE audio_hash END,
 					filepath=$1, filename=$2, track_number=$3, album_artist=$4, album=$5, artist=$6, title=$7,
 					meta=meta || $8::jsonb,
 					features=CASE $11
@@ -372,7 +380,7 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 			result, execErr := d.pgDB.ExecContext(ctx, query,
 				task.FlacPath, filename, task.TrackNumber, task.AlbumArtist, task.Album, task.Artist, task.Title,
 				string(metaJSON), string(featuresJSON), string(predictionsJSON), string(task.AnalysisDecision),
-				task.AnalysisRowID, task.AnalysisRowVersion, task.AnalysisAudioHash, harmonicsParam,
+				task.AnalysisRowID, task.AnalysisRowVersion, task.AnalysisAudioHash, harmonicsParam, payload.TrackHash,
 			)
 			if execErr == nil {
 				rows, rowsErr := result.RowsAffected()

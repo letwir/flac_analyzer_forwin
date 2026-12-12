@@ -9,6 +9,8 @@ import tomllib
 import time
 from mutagen.flac import FLAC
 
+from constants import ANALYSIS_SCHEMA_VERSION, HARMONICS_SCHEMA_VERSION
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--flac-path", required=True)
@@ -71,7 +73,19 @@ def main():
         try:
             conn = psycopg2.connect(db_url)
             cur = conn.cursor()
-            cur.execute("SELECT 1 FROM raw.library_flac WHERE audio_hash = %s", (args.track_hash,))
+            cur.execute(
+                """
+                SELECT 1
+                FROM raw.library_flac
+                WHERE audio_hash = %s
+                  AND analyzed_at IS NOT NULL
+                  AND (meta->>'analysis_schema_version') = %s
+                  AND harmonics IS NOT NULL
+                  AND (harmonics->>'schema_version') = %s
+                LIMIT 1
+                """,
+                (args.track_hash, str(ANALYSIS_SCHEMA_VERSION), HARMONICS_SCHEMA_VERSION),
+            )
             exists = cur.fetchone() is not None
             cur.close()
             conn.close()
@@ -178,6 +192,11 @@ def main():
             
     except Exception as e:
         logging.warning(f"FLACメタデータタグの読み込みに失敗いたしましたわ: {e}")
+
+    if isinstance(harmonics, dict) and harmonics.get("schema_version") == HARMONICS_SCHEMA_VERSION:
+        meta["analysis_schema_version"] = ANALYSIS_SCHEMA_VERSION
+    elif "analysis_schema_version" not in meta:
+        meta["analysis_schema_version"] = max(1, ANALYSIS_SCHEMA_VERSION - 1)
 
     db_url = get_db_url()
 

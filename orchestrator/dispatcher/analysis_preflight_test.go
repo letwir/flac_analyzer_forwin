@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -24,9 +25,10 @@ func (f *fakeAnalysisSnapshotLookup) Lookup(_ context.Context, keys []unregTrack
 func TestPrepareAnalysisTasksBatchesCueAndAttachesDecisions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "album.flac")
 	now := time.Now()
-	complete := snapshotForTest(&now, `{"analysis_schema_version":1}`, `{"mix":{"bpm":120},"demucs":{"bass":{"rms":1},"drums":{"rms":1},"vocals":{"rms":1},"other":{"rms":1},"guitar":{"rms":1},"piano":{"rms":1}}}`, `{"genre":0.9}`)
+	validMeta := fmt.Sprintf(`{"analysis_schema_version":%d}`, AnalysisSchemaVersion)
+	complete := snapshotForTest(&now, validMeta, `{"mix":{"bpm":120},"demucs":{"bass":{"rms":1},"drums":{"rms":1},"vocals":{"rms":1},"other":{"rms":1},"guitar":{"rms":1},"piano":{"rms":1}}}`, `{"genre":0.9}`)
 	complete.RowID, complete.AudioHash = 41, "hash-1"
-	stemsOnly := snapshotForTest(&now, `{"analysis_schema_version":1}`, `{"mix":{"bpm":120}}`, `{"genre":0.9}`)
+	stemsOnly := snapshotForTest(&now, validMeta, `{"mix":{"bpm":120}}`, `{"genre":0.9}`)
 	stemsOnly.RowID, stemsOnly.AudioHash = 42, "hash-2"
 	lookup := &fakeAnalysisSnapshotLookup{rows: []analysisSnapshotRow{
 		{key: mustUnregTrackKey(t, path, 1), snapshot: complete},

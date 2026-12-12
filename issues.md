@@ -329,3 +329,9 @@
 - [x] **H6-I4 【Arch】本番パイプライン完全接続（Python CPU Daemon / Go Orchestrator / PGX / DLQ / Tagger）**
   - `worker_cpu_daemon.py` (`extract_harmonics`, `CUDA_VISIBLE_DEVICES=-1`)、`orchestrator/dispatcher/*.go`、`flac_tagger.py` (`--harmonics-json-path` + v2.2 & ステレオタグ)、`zig/retry_ingest.py` を完全接続。
 - [x] **H6-I5 【Test】全24件 Python 単体・統合テスト、Go全パッケージビルド＆テスト、実FLAC (`testFLAC/03 Nichiei.flac`) 検証通過**
+- [x] **H6-I6 【Fix/Arch】v2.2 Preflight / Hash重複判定 / v1ハッシュ移行 / `analyzer_queue_length` 修正 & `schema_versions.toml` SSOT 化**
+  - バージョン定義を単一正本 [schema_versions.toml](schema_versions.toml)（`analysis_schema_version = 2`, `harmonics_schema_version = "2.0"`）へ外部化し、Go (`orchestrator/dispatcher/schema_versions.go`)・Python (`constants.py`, `analyzer/harmonics_pipeline.py`, `ingester.py`)・テスト全箇所から共通参照。
+  - `analysisPreflightQuery` / `DecideAnalysis` に `harmonics` (`schema_version="2.0"`) 完了判定を追加し、`prepareIngestJSON` で `meta.analysis_schema_version` を確実に上書き昇格。
+  - `CheckHashExistsInPostgres` / `LookupAnalysisSnapshotByHash` / `ingester.py --check-hash` が v2.2 未完了レコードをスキップせず、リネーム済み旧レコードも `AnalysisRowID` 紐付けで安全に上書き昇格するよう修正。
+  - `validateAnalysisWrite` / `UpsertTrackDirectly` で `FullAnalysis` 時に限り `xmin` 楽観ロック下で旧 v1 `audio_hash` からの更新を許可（`MixOnly` / `StemsOnly` の部分マージ保護は維持）。
+  - `StatsTracker.SetQueueLength` / `refreshQueueLengthMetric` により `analyzer_queue_length` が SQLite 実待機数（`CountWaitingTasks()`）を正確に公開するよう修正。

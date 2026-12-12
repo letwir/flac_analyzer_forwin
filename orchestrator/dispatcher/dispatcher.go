@@ -297,6 +297,7 @@ func (d *Dispatcher) EnqueueDurable(task TaskPayload) (bool, error) {
 		if countErr != nil {
 			d.LogWarn("[TaskQueue] Queued #%d; durable waiting count unavailable: %v: %q", sequence, countErr, label)
 		} else {
+			d.publishQueueLength(int(waiting))
 			d.LogInfo("[TaskQueue] Queued #%d; durable waiting=%d: %q", sequence, waiting, label)
 		}
 		d.notifyTaskFeeder()
@@ -353,6 +354,9 @@ func (d *Dispatcher) EnqueueDurableBatch(tasks []TaskPayload) ([]bool, error) {
 	}
 	if hasQueued {
 		waiting, countErr = d.db.CountWaitingTasks()
+		if countErr == nil {
+			d.publishQueueLength(int(waiting))
+		}
 	}
 
 	for i, shouldRun := range results {

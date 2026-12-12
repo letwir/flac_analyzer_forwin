@@ -1,0 +1,10 @@
+# Single Source of Truth (SSOT) for FLAC Analyzer analysis schema versions.
+# Both the Go orchestrator (orchestrator/dispatcher/schema_versions.go) and
+# Python modules (constants.py, analyzer/harmonics_pipeline.py, ingester.py)
+# load version requirements exclusively from this file.
+#
+# When adding a new analysis version that requires re-analyzing older PostgreSQL rows,
+# update the values here — no Go/Python code or test literals need to be edited.
+
+analysis_schema_version = 2
+harmonics_schema_version = "2.0"

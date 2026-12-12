@@ -3,6 +3,39 @@ Constants module for FLAC Analyzer
 ===================================
 """
 
+from pathlib import Path
+import os
+import tomllib
+
+SCHEMA_VERSIONS_FILENAME = "schema_versions.toml"
+
+
+def load_schema_versions(path: Path | None = None) -> dict[str, object]:
+    """Load analysis & harmonics schema versions from repo-root schema_versions.toml (SSOT)."""
+    if path is None:
+        env_path = os.environ.get("FLAC_SCHEMA_VERSIONS_PATH", "").strip()
+        if env_path:
+            path = Path(env_path)
+        else:
+            path = Path(__file__).resolve().parent / SCHEMA_VERSIONS_FILENAME
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+    analysis_ver = data.get("analysis_schema_version")
+    harmonics_ver = data.get("harmonics_schema_version")
+    if not isinstance(analysis_ver, int) or isinstance(analysis_ver, bool) or analysis_ver <= 0:
+        raise ValueError(f"Invalid analysis_schema_version in {path}: {analysis_ver!r}")
+    if not isinstance(harmonics_ver, str) or not harmonics_ver.strip():
+        raise ValueError(f"Invalid harmonics_schema_version in {path}: {harmonics_ver!r}")
+    return {
+        "analysis_schema_version": analysis_ver,
+        "harmonics_schema_version": harmonics_ver.strip(),
+    }
+
+
+_SCHEMA_VERSIONS = load_schema_versions()
+ANALYSIS_SCHEMA_VERSION: int = int(_SCHEMA_VERSIONS["analysis_schema_version"])
+HARMONICS_SCHEMA_VERSION: str = str(_SCHEMA_VERSIONS["harmonics_schema_version"])
+
 CHORDS_DIC = {
     "notes": ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"],
     "chords_dic": {

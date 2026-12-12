@@ -21,7 +21,7 @@ from .harmonics_structure import (
     segment_beat_structure,
 )
 
-HARMONICS_SCHEMA_VERSION = "2.0"
+from constants import HARMONICS_SCHEMA_VERSION
 
 
 def _sync_1d_to_beats(values: np.ndarray, beat_frames: np.ndarray, n_beats: int) -> np.ndarray:
