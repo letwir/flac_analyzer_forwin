@@ -246,6 +246,32 @@ def run_essentia_serialized(
 # DummyDemucsSeparator has been removed per user request for fail-fast behavior
 
 
+def _normalize_demucs_input(y: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Normalize arbitrary audio shape into Demucs channel-first stereo `(2, N)`.
+
+    Returns `(audio_2xN, is_stereo)` without transposing channel-first mono `(1, N)`
+    into `(N, 1)` (which previously truncated mono tracks to 1 sample).
+    """
+    arr = np.asarray(y)
+    if arr.ndim == 1:
+        return np.tile(arr, (2, 1)), False
+    if arr.ndim != 2:
+        raise ValueError(f"Expected 1D or 2D audio array, got shape {arr.shape}")
+
+    rows, cols = arr.shape
+    if rows == 1:
+        return np.tile(arr, (2, 1)), False
+    if cols == 1:
+        return np.tile(arr.T, (2, 1)), False
+    if rows == 2:
+        return arr, True
+    if cols == 2:
+        return arr.T, True
+    if rows <= cols:
+        return arr[:2], True
+    return arr.T[:2], True
+
+
 class HTDemucsSeparator:
     """HTDemucs ONNX 実機モデルを用いた波形分離器ですわ！"""
 
@@ -333,25 +359,19 @@ class HTDemucsSeparator:
 
         try:
             # 2. 入力波形をステレオ (2, N) のチャンネル・ファーストに整形
-            audio_in = y
-            if audio_in.ndim == 1:
-                audio_in = np.tile(audio_in, (2, 1))
-            elif audio_in.shape[0] != 2:
-                audio_in = audio_in.T
-                if audio_in.shape[0] == 1:
-                    audio_in = np.tile(audio_in, (2, 1))
-                elif audio_in.shape[0] > 2:
-                    audio_in = audio_in[:2]
-            
+            audio_in, source_is_stereo = _normalize_demucs_input(y)
+
             # Demucsの要求する 44100Hz にリサンプリング
             if sr != 44100:
                 audio_in = soxr.resample(audio_in.T, float(sr), 44100.0).T
 
             audio_in = np.ascontiguousarray(audio_in, dtype=np.float32)
 
-            # モノラル化直前のステレオ波形から音場・M/S特徴量を算出 (SHM増加 0 / VRAM 0)
+            # モノラル化直前の波形から音場・M/S特徴量を算出 (SHM増加 0 / VRAM 0)
+            # 元音源がモノラルの場合は 1D 配列を渡して is_stereo=False を正確に記録する
+            stereo_src = audio_in if source_is_stereo else audio_in[0]
             stereo_map: dict[str, dict[str, Any]] = {
-                "mix": extract_stereo_features(audio_in, 44100)
+                "mix": extract_stereo_features(stereo_src, 44100)
             }
 
             # 混合ソース (mix) は 44.1kHz モノラルとして stems に登録 (アップサンプリングによるメモリ爆発の完全防止)

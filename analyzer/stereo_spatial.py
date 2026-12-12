@@ -204,7 +204,8 @@ def extract_stereo_features(
     eps = 1e-12
 
     # 1. 短時間窓 (約 200ms ステップ) での L/R Balance・Correlation・M/S Width 時系列
-    win_len = max(256, min(n, int(round(0.2 * max(sr, 1)))))
+    target_win = max(256, int(round(0.2 * max(sr, 1))))
+    win_len = max(1, min(n, target_win))
     n_blocks = max(1, n // win_len)
     trimmed = n_blocks * win_len
     l_blk = left[:trimmed].reshape(n_blocks, win_len)
@@ -278,8 +279,11 @@ def extract_stereo_features(
 
     # 2. STFT ベースの帯域別幅・IPD・コヒーレンス・帯域別モノラル互換性
     eff_nfft = min(n_fft, n)
-    eff_nfft = max(64, 1 << (eff_nfft.bit_length() - 1))
-    eff_noverlap = max(0, eff_nfft - min(hop_length, eff_nfft // 2))
+    if eff_nfft >= 64:
+        eff_nfft = max(64, 1 << (eff_nfft.bit_length() - 1))
+    else:
+        eff_nfft = max(1, eff_nfft)
+    eff_noverlap = max(0, min(eff_nfft - 1, eff_nfft - min(hop_length, max(1, eff_nfft // 2))))
 
     freqs, _, xl = scipy_stft(left, fs=sr, nperseg=eff_nfft, noverlap=eff_noverlap)
     _, _, xr = scipy_stft(right, fs=sr, nperseg=eff_nfft, noverlap=eff_noverlap)

@@ -106,3 +106,44 @@ def test_stereo_tags_integration():
     )
     assert "STEREO_WIDTH" in full_tags
     assert "DEMUCS_GUITAR_STEREO_WIDTH" in full_tags
+
+
+def test_ultra_short_audio_does_not_crash_reshape():
+    for length in (1, 2, 10, 63, 64, 255):
+        y = np.zeros((2, length), dtype=np.float32)
+        res = extract_stereo_features(y, sr=44100)
+        assert res["is_stereo"] is True
+        assert len(res["lr_balance_seq"]) == 32
+        assert len(res["ms_energy"]["width_seq"]) == 32
+
+
+def test_normalize_demucs_input_preserves_mono_channel_first():
+    from models import _normalize_demucs_input
+
+    mono_cf = np.linspace(-0.5, 0.5, 1000, dtype=np.float32).reshape(1, 1000)
+    out, is_stereo = _normalize_demucs_input(mono_cf)
+    assert out.shape == (2, 1000)
+    assert is_stereo is False
+    assert np.allclose(out[0], mono_cf[0])
+    assert np.allclose(out[1], mono_cf[0])
+
+    mono_sf = mono_cf.T
+    out_sf, is_stereo_sf = _normalize_demucs_input(mono_sf)
+    assert out_sf.shape == (2, 1000)
+    assert is_stereo_sf is False
+
+    stereo_cf = np.zeros((2, 1000), dtype=np.float32)
+    out_st, is_stereo_st = _normalize_demucs_input(stereo_cf)
+    assert out_st.shape == (2, 1000)
+    assert is_stereo_st is True
+
+    stereo_sf = np.zeros((1000, 2), dtype=np.float32)
+    out_st_sf, is_stereo_st_sf = _normalize_demucs_input(stereo_sf)
+    assert out_st_sf.shape == (2, 1000)
+    assert is_stereo_st_sf is True
+
+    surround_cf = np.zeros((6, 1000), dtype=np.float32)
+    out_51, is_stereo_51 = _normalize_demucs_input(surround_cf)
+    assert out_51.shape == (2, 1000)
+    assert is_stereo_51 is True
+
