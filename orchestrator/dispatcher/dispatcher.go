@@ -41,6 +41,8 @@ type Dispatcher struct {
 	taskFeederCtx          context.Context
 	cancelTaskFeeder       context.CancelFunc
 	taskFeederWg           sync.WaitGroup
+	lifecycleCtx           context.Context
+	cancelLifecycle        context.CancelFunc
 	activeTaskCount        int32
 	ingestQueue            chan IngestPayload
 	ingestWg               sync.WaitGroup
@@ -137,6 +139,7 @@ func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
 
 	ingestCtx, cancelIngest := context.WithCancel(context.Background())
 	taskFeederCtx, cancelTaskFeeder := context.WithCancel(context.Background())
+	lifecycleCtx, cancelLifecycle := context.WithCancel(context.Background())
 	readyCapacity := cfg.NumWorkers
 	if readyCapacity < 1 {
 		readyCapacity = 1
@@ -151,6 +154,8 @@ func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
 		taskWakeCh:             make(chan struct{}, 1),
 		taskFeederCtx:          taskFeederCtx,
 		cancelTaskFeeder:       cancelTaskFeeder,
+		lifecycleCtx:           lifecycleCtx,
+		cancelLifecycle:        cancelLifecycle,
 		ingestQueue:            make(chan IngestPayload, 1000),
 		ingestCtx:              ingestCtx,
 		cancelIngest:           cancelIngest,
@@ -214,22 +219,27 @@ func (d *Dispatcher) LogError(format string, v ...interface{}) {
 // Start spawns background metric collectors, worker pools, and task consumers.
 // SideEffectFn: Start
 func (d *Dispatcher) Start() {
+	cfg := d.GetConfig()
+	bgCtx := d.lifecycleCtx
+	if bgCtx == nil {
+		bgCtx = context.Background()
+	}
 	if d.statsTracker != nil {
-		d.statsTracker.StartSystemResourceCollector(context.Background(), d.config.QueueDir, 5*time.Second)
+		d.statsTracker.StartSystemResourceCollector(bgCtx, cfg.QueueDir, 5*time.Second)
 	}
 	if d.demucsScheduler != nil {
-		d.demucsScheduler.StartAdaptiveLoop(context.Background(), 2*time.Second)
+		d.demucsScheduler.StartAdaptiveLoop(bgCtx, 2*time.Second)
 	}
 	if d.cpuDaemonPool != nil {
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(bgCtx, 60*time.Second)
 			defer cancel()
 			_ = d.cpuDaemonPool.Prewarm(ctx, 1)
 		}()
 	}
 	if d.demucsPool != nil {
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(bgCtx, 60*time.Second)
 			defer cancel()
 			_ = d.demucsPool.Prewarm(ctx, 1)
 		}()
@@ -244,7 +254,7 @@ func (d *Dispatcher) Start() {
 	d.taskFeederWg.Add(1)
 	go d.taskFeeder()
 
-	for i := 1; i <= d.config.NumWorkers; i++ {
+	for i := 1; i <= cfg.NumWorkers; i++ {
 		d.wg.Add(1)
 		go d.worker(i)
 	}
@@ -413,6 +423,9 @@ func (d *Dispatcher) GetStatsTracker() *StatsTracker {
 // Stop initiates a clean 3-phase shutdown sequence.
 // SideEffectFn: Stop
 func (d *Dispatcher) Stop() {
+	if d.cancelLifecycle != nil {
+		d.cancelLifecycle()
+	}
 	if d.cancelTaskFeeder != nil {
 		d.cancelTaskFeeder()
 	}

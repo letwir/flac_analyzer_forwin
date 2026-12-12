@@ -3,13 +3,22 @@ package state
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
+)
+
+var (
+	// ErrReadOnlyDB is returned when a mutating operation is attempted on a DB opened via OpenReadOnly.
+	ErrReadOnlyDB = errors.New("state database opened read-only")
+	// ErrDBClosed is returned when an operation is attempted after DB.Close.
+	ErrDBClosed = errors.New("state database is closed")
 )
 
 type TaskStatus string
@@ -81,22 +90,27 @@ type CheckOrInsertTask struct {
 }
 
 type dbWriteOp struct {
-	opType      string // "check_or_insert_batch", "update_status", "count_waiting", etc.
-	batchTasks  []CheckOrInsertTask
-	filePath    string
-	trackNumber int
-	status      TaskStatus
-	errMsg      string
-	limit       int
-	order       PendingTaskOrder
-	delaySec    int
-	resChan     chan dbWriteResult
+	opType           string // "check_or_insert_batch", "update_status", "count_waiting", etc.
+	batchTasks       []CheckOrInsertTask
+	filePath         string
+	trackNumber      int
+	status           TaskStatus
+	errMsg           string
+	payloadJSON      string
+	force            bool
+	recoverActive    bool
+	requeueCompleted bool
+	limit            int
+	order            PendingTaskOrder
+	delaySec         int
+	resChan          chan dbWriteResult
 }
 
 type dbWriteResult struct {
 	shouldRunBatch []bool
 	tasks          []QueuedTask
 	count          int64
+	claimed        bool
 	err            error
 }
 
@@ -106,8 +120,11 @@ type TaskState struct {
 }
 
 type DB struct {
-	conn    *sql.DB
-	opQueue chan dbWriteOp
+	conn     *sql.DB
+	opQueue  chan dbWriteOp
+	writerWg sync.WaitGroup
+	closeMu  sync.RWMutex
+	closed   bool
 }
 
 // InitDB initializes the SQLite database with a single-writer async channel loop.
@@ -127,6 +144,7 @@ func InitDB(dbPath string) (*DB, error) {
 		return nil, err
 	}
 
+	db.writerWg.Add(1)
 	go db.writerLoop()
 
 	return db, nil
@@ -162,7 +180,30 @@ func OpenReadOnly(dbPath string) (*DB, error) {
 	return &DB{conn: conn}, nil
 }
 
+func (db *DB) enqueue(op dbWriteOp) error {
+	db.closeMu.RLock()
+	defer db.closeMu.RUnlock()
+	if db.opQueue == nil {
+		return ErrReadOnlyDB
+	}
+	if db.closed {
+		return ErrDBClosed
+	}
+	db.opQueue <- op
+	return nil
+}
+
+func (db *DB) enqueueSync(op dbWriteOp) (dbWriteResult, error) {
+	resChan := make(chan dbWriteResult, 1)
+	op.resChan = resChan
+	if err := db.enqueue(op); err != nil {
+		return dbWriteResult{}, err
+	}
+	return <-resChan, nil
+}
+
 func (db *DB) writerLoop() {
+	defer db.writerWg.Done()
 	for op := range db.opQueue {
 		switch op.opType {
 		case "check_or_insert_batch":
@@ -174,6 +215,8 @@ func (db *DB) writerLoop() {
 			err := db.execUpdateStatus(op.filePath, op.trackNumber, op.status, op.errMsg)
 			if op.resChan != nil {
 				op.resChan <- dbWriteResult{err: err}
+			} else if err != nil {
+				log.Printf("[ERROR] [StateDB] async UpdateStatus failed for %s track %d (status=%s): %v", op.filePath, op.trackNumber, op.status, err)
 			}
 		case "claim_pending":
 			tasks, err := db.execClaimPending(op.limit, op.order)
@@ -194,6 +237,16 @@ func (db *DB) writerLoop() {
 			count, err := db.execCountWaitingTasks()
 			if op.resChan != nil {
 				op.resChan <- dbWriteResult{count: count, err: err}
+			}
+		case "reset_stale":
+			count, err := db.execResetStaleTasks()
+			if op.resChan != nil {
+				op.resChan <- dbWriteResult{count: count, err: err}
+			}
+		case "claim_single":
+			claimed, err := db.execClaimSingleTask(op.filePath, op.trackNumber, op.payloadJSON, op.force, op.recoverActive, op.requeueCompleted)
+			if op.resChan != nil {
+				op.resChan <- dbWriteResult{claimed: claimed, err: err}
 			}
 		case "flush":
 			if op.resChan != nil {
@@ -370,9 +423,13 @@ func (db *DB) backfillPriorityScores() error {
 // CountWaitingTasks returns durable tasks awaiting a worker or retry eligibility.
 // The writer loop keeps this count ordered with queued status updates.
 func (db *DB) CountWaitingTasks() (int64, error) {
-	resChan := make(chan dbWriteResult, 1)
-	db.opQueue <- dbWriteOp{opType: "count_waiting", resChan: resChan}
-	res := <-resChan
+	if db.opQueue == nil {
+		return db.execCountWaitingTasks()
+	}
+	res, err := db.enqueueSync(dbWriteOp{opType: "count_waiting"})
+	if err != nil {
+		return 0, err
+	}
 	return res.count, res.err
 }
 
@@ -391,6 +448,14 @@ func (db *DB) execCountWaitingTasks() (int64, error) {
 // ResetStaleTasks preserves durable PENDING work, resumes QUEUED work, and
 // marks interrupted RUNNING work as retryable without discarding its payload.
 func (db *DB) ResetStaleTasks() (int64, error) {
+	res, err := db.enqueueSync(dbWriteOp{opType: "reset_stale"})
+	if err != nil {
+		return 0, err
+	}
+	return res.count, res.err
+}
+
+func (db *DB) execResetStaleTasks() (int64, error) {
 	res, err := db.conn.Exec(`
 		UPDATE task_state
 		SET status = ?, error_message = 'Queued task recovered after orchestrator restart', updated_at = CURRENT_TIMESTAMP
@@ -421,13 +486,13 @@ func (db *DB) ResetStaleTasks() (int64, error) {
 
 // CheckOrInsertBatch atomically processes a batch of tasks.
 func (db *DB) CheckOrInsertBatch(tasks []CheckOrInsertTask) ([]bool, error) {
-	resChan := make(chan dbWriteResult, 1)
-	db.opQueue <- dbWriteOp{
+	res, err := db.enqueueSync(dbWriteOp{
 		opType:     "check_or_insert_batch",
 		batchTasks: tasks,
-		resChan:    resChan,
+	})
+	if err != nil {
+		return nil, err
 	}
-	res := <-resChan
 	return res.shouldRunBatch, res.err
 }
 
@@ -553,9 +618,10 @@ func (db *DB) ClaimPendingTasksInOrder(limit int, order PendingTaskOrder) ([]Que
 	if order != PendingTaskOrderFIFO && order != PendingTaskOrderSizeAscending && order != PendingTaskOrderSizeAging {
 		return nil, fmt.Errorf("unsupported pending task order %q", order)
 	}
-	resChan := make(chan dbWriteResult, 1)
-	db.opQueue <- dbWriteOp{opType: "claim_pending", limit: limit, order: order, resChan: resChan}
-	res := <-resChan
+	res, err := db.enqueueSync(dbWriteOp{opType: "claim_pending", limit: limit, order: order})
+	if err != nil {
+		return nil, err
+	}
 	return res.tasks, res.err
 }
 
@@ -631,14 +697,14 @@ func (db *DB) RequeueRetryableTasks(limit, minAgeSec int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
-	resChan := make(chan dbWriteResult, 1)
-	db.opQueue <- dbWriteOp{
-		opType:  "requeue_retryable",
-		limit:   limit,
-		errMsg:  rescheduleAgeModifier(minAgeSec),
-		resChan: resChan,
+	res, err := db.enqueueSync(dbWriteOp{
+		opType: "requeue_retryable",
+		limit:  limit,
+		errMsg: rescheduleAgeModifier(minAgeSec),
+	})
+	if err != nil {
+		return 0, err
 	}
-	res := <-resChan
 	if res.err != nil {
 		return 0, res.err
 	}
@@ -648,9 +714,17 @@ func (db *DB) RequeueRetryableTasks(limit, minAgeSec int) (int64, error) {
 // ParkTaskForRetry atomically relinquishes a claimed task, advances its park
 // generation, and records the earliest time at which it may be claimed again.
 func (db *DB) ParkTaskForRetry(filePath string, trackNumber int, reason string, delaySec int) error {
-	resChan := make(chan dbWriteResult, 1)
-	db.opQueue <- dbWriteOp{opType: "park_retryable", filePath: filePath, trackNumber: trackNumber, errMsg: reason, delaySec: maxInt(delaySec, 0), resChan: resChan}
-	return (<-resChan).err
+	res, err := db.enqueueSync(dbWriteOp{
+		opType:      "park_retryable",
+		filePath:    filePath,
+		trackNumber: trackNumber,
+		errMsg:      reason,
+		delaySec:    maxInt(delaySec, 0),
+	})
+	if err != nil {
+		return err
+	}
+	return res.err
 }
 
 func (db *DB) execParkRetryable(filePath string, trackNumber int, reason string, delaySec int) error {
@@ -702,15 +776,14 @@ func maxInt(a, b int) int {
 
 // UpdateStatus enqueues an asynchronous non-blocking status update.
 func (db *DB) UpdateStatus(filePath string, trackNumber int, status TaskStatus, errMsg string) error {
-	db.opQueue <- dbWriteOp{
+	return db.enqueue(dbWriteOp{
 		opType:      "update_status",
 		filePath:    filePath,
 		trackNumber: trackNumber,
 		status:      status,
 		errMsg:      errMsg,
 		resChan:     nil, // Fire-and-forget (Non-blocking!)
-	}
-	return nil
+	})
 }
 
 func (db *DB) execUpdateStatus(filePath string, trackNumber int, status TaskStatus, errMsg string) error {
@@ -723,6 +796,22 @@ func (db *DB) execUpdateStatus(filePath string, trackNumber int, status TaskStat
 }
 
 func (db *DB) claimSingleTask(filePath string, trackNumber int, payloadJSON string, force, recoverActive, requeueCompleted bool) (bool, error) {
+	res, err := db.enqueueSync(dbWriteOp{
+		opType:           "claim_single",
+		filePath:         filePath,
+		trackNumber:      trackNumber,
+		payloadJSON:      payloadJSON,
+		force:            force,
+		recoverActive:    recoverActive,
+		requeueCompleted: requeueCompleted,
+	})
+	if err != nil {
+		return false, err
+	}
+	return res.claimed, res.err
+}
+
+func (db *DB) execClaimSingleTask(filePath string, trackNumber int, payloadJSON string, force, recoverActive, requeueCompleted bool) (bool, error) {
 	tx, err := db.conn.Begin()
 	if err != nil {
 		return false, fmt.Errorf("begin single-task claim: %w", err)
@@ -772,9 +861,11 @@ func (db *DB) ClaimSingleTaskRequiredAnalysis(filePath string, trackNumber int, 
 }
 
 func (db *DB) Flush() error {
-	resChan := make(chan dbWriteResult, 1)
-	db.opQueue <- dbWriteOp{opType: "flush", resChan: resChan}
-	return (<-resChan).err
+	res, err := db.enqueueSync(dbWriteOp{opType: "flush"})
+	if err != nil {
+		return err
+	}
+	return res.err
 }
 
 func (db *DB) GetTaskState(filePath string, trackNumber int) (TaskState, error) {
@@ -788,8 +879,17 @@ func (db *DB) GetTaskState(filePath string, trackNumber int) (TaskState, error) 
 }
 
 func (db *DB) Close() error {
+	db.closeMu.Lock()
+	if db.closed {
+		db.closeMu.Unlock()
+		return nil
+	}
+	db.closed = true
 	if db.opQueue != nil {
 		close(db.opQueue)
 	}
+	db.closeMu.Unlock()
+
+	db.writerWg.Wait()
 	return db.conn.Close()
 }

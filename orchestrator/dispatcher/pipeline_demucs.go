@@ -421,7 +421,7 @@ func (d *Dispatcher) executeDemucsStage(
 		return "", 0, nil, nil, nil, fmt.Errorf("create stem lifecycle: %w", err)
 	}
 	defer lifecycle.Close()
-	cpuConsumers := GetCPUConsumerCount(task, d.config.NumWorkers, len(stems))
+	cpuConsumers := GetCPUConsumerCount(task, d.GetConfig().NumWorkers, len(stems))
 	wavefront, err := newStemWavefront(waveCtx, len(stems), lifecycle, cpuConsumers, func(ctx context.Context, lane FeatureLane, payload ExtractAllPayload) (*DaemonResponse, error) {
 		return d.executeFeatureLane(ctx, lane, payload)
 	})

@@ -135,3 +135,37 @@ func TestBindSingleExecutionContext(t *testing.T) {
 		t.Fatal("execution context was not released")
 	}
 }
+
+func TestExpandCueTasksSetsFileTrackCount(t *testing.T) {
+	base := TaskPayload{FlacPath: `C:\music\album.flac`, FileSize: 500_000_000}
+
+	// Single-track fallback sets FileTrackCount = 1.
+	single := ExpandCueTasks(base, nil)
+	if len(single) != 1 || single[0].TrackNumber != 1 || single[0].FileTrackCount != 1 {
+		t.Fatalf("unexpected single fallback expansion: %+v", single)
+	}
+
+	// Multi-track CUE album sets FileTrackCount = len(Tracks) on every track.
+	cue := &CueInspectResult{
+		SampleRate:  44100,
+		Album:       FlexibleString("Album"),
+		AlbumArtist: FlexibleString("Artist"),
+		Tracks: []CueInspectTrack{
+			{TrackNumber: 1, StartSample: 0, EndSample: 44100 * 180, Title: FlexibleString("T1"), Artist: FlexibleString("A1")},
+			{TrackNumber: 2, StartSample: 44100 * 180, EndSample: 44100 * 360, Title: FlexibleString("T2"), Artist: FlexibleString("A2")},
+			{TrackNumber: 3, StartSample: 44100 * 360, EndSample: 44100 * 540, Title: FlexibleString("T3"), Artist: FlexibleString("A3")},
+		},
+	}
+	expanded := ExpandCueTasks(base, cue)
+	if len(expanded) != 3 {
+		t.Fatalf("expanded count=%d want=3", len(expanded))
+	}
+	for i, task := range expanded {
+		if task.FileTrackCount != 3 {
+			t.Fatalf("track %d FileTrackCount=%d want=3", i+1, task.FileTrackCount)
+		}
+		if task.TrackNumber != i+1 || task.SampleRate != 44100 {
+			t.Fatalf("track %d metadata mismatch: %+v", i+1, task)
+		}
+	}
+}

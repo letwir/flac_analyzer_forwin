@@ -177,7 +177,7 @@ func (c *DemucsDaemonClient) CheckHash(ctx context.Context, payload DemucsCheckH
 	}
 
 	if _, err := c.stdin.Write(append(reqBytes, '\n')); err != nil {
-		c.isAlive = false
+		_ = c.closeLocked()
 		return nil, fmt.Errorf("failed to send check_hash request to Demucs daemon-%d: %w", c.id, err)
 	}
 
@@ -369,26 +369,70 @@ func validateDemucsStemReadyEvent(payload DemucsSeparatePayload, event DemucsSte
 	return nil
 }
 
+// IsAlive reports whether the daemon client is currently alive (thread-safe).
+func (c *DemucsDaemonClient) IsAlive() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.isAlive
+}
+
+// TaskCount returns the number of completed requests served by this daemon (thread-safe).
+func (c *DemucsDaemonClient) TaskCount() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.taskCount
+}
+
 // closeLocked terminates stdin and kills daemon process while caller already holds c.mu.
 func (c *DemucsDaemonClient) closeLocked() error {
 	if !c.isAlive {
 		return nil
 	}
+	return c.forceCloseLocked()
+}
+
+// forceCloseLocked terminates stdin and kills the underlying process even if
+// isAlive is already false (e.g. zombie cleanup). Caller holds c.mu.
+func (c *DemucsDaemonClient) forceCloseLocked() error {
 	c.isAlive = false
 	if c.stdin != nil {
 		_ = c.stdin.Close()
+		c.stdin = nil
 	}
-	if c.cmd != nil && c.cmd.Process != nil {
-		_ = c.cmd.Process.Kill()
-		_ = c.cmd.Wait()
+	if c.cmd != nil {
+		if c.cmd.Process != nil {
+			_ = c.cmd.Process.Kill()
+			_ = c.cmd.Wait()
+		}
+		c.cmd = nil
 	}
 	return nil
 }
 
 func (c *DemucsDaemonClient) Close() error {
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.closeLocked()
+}
+
+// ForceClose acquires c.mu and ensures the underlying daemon process and pipes
+// are terminated even if isAlive was already marked false.
+func (c *DemucsDaemonClient) ForceClose() error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.forceCloseLocked()
 }
 
 // clientFactory abstracts daemon process creation for testing.
@@ -529,7 +573,7 @@ func (p *DemucsDaemonPool) Acquire(ctx context.Context) (*DemucsDaemonClient, er
 			client := p.idle[len(p.idle)-1]
 			p.idle = p.idle[:len(p.idle)-1]
 
-			if client.isAlive {
+			if client.IsAlive() {
 				return client, nil
 			}
 
@@ -591,7 +635,7 @@ func (p *DemucsDaemonPool) Release(client *DemucsDaemonClient) {
 	}
 
 	// 50 タスクごとに VRAM クリーンアップのためにプロセスをリサイクル
-	if client.taskCount >= 50 {
+	if client.TaskCount() >= 50 {
 		p.loggerFunc("[DemucsDaemonPool] DemucsDaemon-%d reached task recycling threshold (50 tasks), restarting cleanly...", client.id)
 		id := client.id
 		p.killClientProcessLocked(client)
@@ -613,20 +657,13 @@ func (p *DemucsDaemonPool) Release(client *DemucsDaemonClient) {
 	p.cond.Broadcast()
 }
 
-// killClientProcessLocked ensures the client process is terminated.
-// Must be called with p.mu held. Kills process even if isAlive is already false.
+// killClientProcessLocked ensures the client process is terminated via c.mu.
+// Must be called with p.mu held. Lock order is always p.mu -> c.mu.
 func (p *DemucsDaemonPool) killClientProcessLocked(client *DemucsDaemonClient) {
 	if client == nil {
 		return
 	}
-	client.isAlive = false
-	if client.stdin != nil {
-		_ = client.stdin.Close()
-	}
-	if client.cmd != nil && client.cmd.Process != nil {
-		_ = client.cmd.Process.Kill()
-		_ = client.cmd.Wait()
-	}
+	_ = client.ForceClose()
 }
 
 // removeClientLocked removes a client from the registry. Caller holds p.mu.
@@ -651,15 +688,17 @@ func (p *DemucsDaemonPool) replaceClientLocked(oldClient, newClient *DemucsDaemo
 
 func (p *DemucsDaemonPool) Close() error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.isClosed = true
-	// Kill all clients
-	for _, c := range p.clients {
-		p.killClientProcessLocked(c)
-	}
+	clients := p.clients
 	p.clients = nil
 	p.idle = nil
 	metrics.AnalyzerDemucsDaemonPoolSize.Set(0)
 	p.cond.Broadcast() // wake all waiters so they observe isClosed
+	p.mu.Unlock()
+
+	// Terminate client processes outside p.mu to avoid holding the pool lock across Wait().
+	for _, c := range clients {
+		_ = c.ForceClose()
+	}
 	return nil
 }

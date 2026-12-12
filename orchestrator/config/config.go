@@ -3,6 +3,8 @@
 package config
 
 import (
+	"strings"
+
 	"flac_analyzer/orchestrator/logger"
 )
 
@@ -77,10 +79,10 @@ type Config struct {
 	ShmRetryCount              int
 	ShmRetryDelaySec           int
 	QueueDir                   string
-	DatabaseURL                string
+	DatabaseURL                string             `json:"-"`
 	PythonEnv                  map[string]string
 	LogLevel                   logger.LogLevel
-	EventLog                   logger.EventLogger
+	EventLog                   logger.EventLogger `json:"-"`
 	SkipDupByHash              bool
 	EnableVirtualLock          bool
 	MinWorkingSetMB            int
@@ -103,4 +105,35 @@ type Config struct {
 	AdaptiveTimeoutRatio       float64
 	MaxAdaptiveTimeoutSec      int
 	MaxDownstreamTracks        int
+}
+
+// PublicView returns a redacted copy of Config safe for HTTP/JSON serialization.
+// Credentials (DatabaseURL), non-serializable interfaces (EventLog), and
+// secret-looking PythonEnv entries are stripped.
+func (c Config) PublicView() Config {
+	view := c
+	view.DatabaseURL = ""
+	view.EventLog = nil
+	if len(c.PythonEnv) > 0 {
+		sanitized := make(map[string]string, len(c.PythonEnv))
+		for k, v := range c.PythonEnv {
+			if isSensitiveEnvKey(k) {
+				sanitized[k] = "[REDACTED]"
+				continue
+			}
+			sanitized[k] = v
+		}
+		view.PythonEnv = sanitized
+	}
+	return view
+}
+
+func isSensitiveEnvKey(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, token := range []string{"PASS", "SECRET", "TOKEN", "KEY", "CREDENTIAL", "DATABASE_URL", "DSN"} {
+		if strings.Contains(upper, token) {
+			return true
+		}
+	}
+	return false
 }

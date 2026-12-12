@@ -43,6 +43,12 @@ type AnalysisDecisionResult struct {
 // DecideAnalysis is deliberately conservative: uncertain or legacy content is
 // never considered complete and therefore cannot suppress analysis.
 func DecideAnalysis(snapshot AnalysisSnapshot) AnalysisDecisionResult {
+	return DecideAnalysisWithVersions(snapshot, CurrentSchemaVersions())
+}
+
+// DecideAnalysisWithVersions evaluates snapshot completeness purely against an
+// explicitly supplied SchemaVersions contract without hidden global reads.
+func DecideAnalysisWithVersions(snapshot AnalysisSnapshot, versions SchemaVersions) AnalysisDecisionResult {
 	if !snapshot.Exists {
 		return AnalysisDecisionResult{Decision: FullAnalysis, Reason: "row_absent"}
 	}
@@ -57,7 +63,7 @@ func DecideAnalysis(snapshot AnalysisSnapshot) AnalysisDecisionResult {
 		return AnalysisDecisionResult{Decision: FullAnalysis, Reason: "invalid_json", RowVersion: snapshot.RowVersion}
 	}
 	version, ok := jsonInteger(meta["analysis_schema_version"])
-	if !ok || version != AnalysisSchemaVersion {
+	if !ok || versions.AnalysisSchemaVersion <= 0 || version != versions.AnalysisSchemaVersion {
 		return AnalysisDecisionResult{Decision: FullAnalysis, Reason: "schema_version_mismatch", RowVersion: snapshot.RowVersion}
 	}
 
@@ -65,7 +71,7 @@ func DecideAnalysis(snapshot AnalysisSnapshot) AnalysisDecisionResult {
 	_ = mix
 	mixComplete := mixOK && len(predictions) > 0
 	stemsComplete := completeStemFeatures(features["demucs"])
-	harmonicsComplete := hasCompleteHarmonics(snapshot.Harmonics)
+	harmonicsComplete := hasCompleteHarmonics(snapshot.Harmonics, versions.HarmonicsSchemaVersion)
 
 	switch {
 	case mixComplete && stemsComplete && harmonicsComplete:
@@ -81,13 +87,16 @@ func DecideAnalysis(snapshot AnalysisSnapshot) AnalysisDecisionResult {
 	}
 }
 
-func hasCompleteHarmonics(raw json.RawMessage) bool {
+func hasCompleteHarmonics(raw json.RawMessage, requiredVersion string) bool {
+	if requiredVersion == "" {
+		return false
+	}
 	harmonics, ok := decodeJSONObject(raw)
 	if !ok {
 		return false
 	}
 	version, _ := harmonics["schema_version"].(string)
-	if version != RequiredHarmonicsSchemaVersion {
+	if version != requiredVersion {
 		return false
 	}
 	_, summaryOK := harmonics["summary"].(map[string]any)

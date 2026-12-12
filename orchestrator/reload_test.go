@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,10 +98,11 @@ omp_num_threads = "2"
 		t.Fatalf("failed to write updated config: %v", err)
 	}
 
-	// 2. Perform reloadConfiguration
-	diff, err := reloadConfiguration(disp, configPath, totalRamGB, numCPU, "", nil)
+	// 2. Perform reload via ConfigReloader
+	reloader := NewConfigReloader(disp, configPath, totalRamGB, numCPU, "", nil)
+	diff, err := reloader.Reload()
 	if err != nil {
-		t.Fatalf("reloadConfiguration failed: %v", err)
+		t.Fatalf("reloader.Reload failed: %v", err)
 	}
 
 	if _, changed := diff["demucs_concurrent_limit"]; changed {
@@ -188,7 +192,8 @@ log_level = "info"
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	startConfigFileWatcher(ctx, configPath, disp, totalRamGB, numCPU, "", nil, 1)
+	reloader := NewConfigReloader(disp, configPath, totalRamGB, numCPU, "", nil)
+	reloader.StartFileWatcher(ctx, 1)
 
 	// Modify config file
 	time.Sleep(500 * time.Millisecond)
@@ -216,5 +221,77 @@ log_level = "warn"
 
 	if !matched {
 		t.Fatalf("FileWatcher did not reload config within deadline, current limit=%d", disp.GetConfig().DemucsConcurrentLimit)
+	}
+}
+
+func TestHTTPConfigAndReloadRedactDatabaseURL(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "config.toml")
+	dbPath := filepath.Join(tmpDir, "test_http_redact.db")
+	secretDSN := "postgres://audio_user:super_secret_pw_999@db.internal:5432/music"
+
+	cfgTOML := `
+[database]
+url = "` + secretDSN + `"
+
+[orchestrator]
+num_workers = 2
+log_level = "info"
+
+[python_env]
+omp_num_threads = "2"
+api_secret_token = "tok_live_987654"
+`
+	if err := os.WriteFile(configPath, []byte(cfgTOML), 0644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	_, dispConfig, err := config.LoadFromFile(configPath, 32.0, 8, "", nil)
+	if err != nil {
+		t.Fatalf("LoadFromFile: %v", err)
+	}
+	if dispConfig.DatabaseURL != secretDSN {
+		t.Fatalf("expected internal config to preserve DatabaseURL")
+	}
+
+	stateDB, err := state.InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer stateDB.Close()
+
+	disp := dispatcher.NewDispatcher(*dispConfig, stateDB)
+	defer disp.Stop()
+
+	reloader := NewConfigReloader(disp, configPath, 32.0, 8, "", nil)
+	srv := setupTaskServer(disp, reloader)
+
+	// GET /config must not leak DatabaseURL or secret python_env values.
+	getRec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/config", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /config status=%d want=200", getRec.Code)
+	}
+	getBody := getRec.Body.String()
+	for _, forbidden := range []string{secretDSN, "super_secret_pw_999", "DatabaseURL", "tok_live_987654"} {
+		if strings.Contains(getBody, forbidden) {
+			t.Fatalf("GET /config leaked %q in response: %s", forbidden, getBody)
+		}
+	}
+	if !strings.Contains(getBody, "[REDACTED]") {
+		t.Fatalf("GET /config expected [REDACTED] marker for sensitive python_env key: %s", getBody)
+	}
+
+	// POST /reload must also return redacted current_config.
+	postRec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(postRec, httptest.NewRequest(http.MethodPost, "/reload", nil))
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("POST /reload status=%d want=200 body=%s", postRec.Code, postRec.Body.String())
+	}
+	postBody := postRec.Body.String()
+	for _, forbidden := range []string{secretDSN, "super_secret_pw_999", "DatabaseURL", "tok_live_987654"} {
+		if strings.Contains(postBody, forbidden) {
+			t.Fatalf("POST /reload leaked %q in response: %s", forbidden, postBody)
+		}
 	}
 }

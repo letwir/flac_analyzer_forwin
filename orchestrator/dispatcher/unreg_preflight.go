@@ -205,7 +205,7 @@ func (d *Dispatcher) FilterUnregisteredSingleTasks(ctx context.Context, tasks []
 	return filterUnregisteredSingleTasks(ctx, tasks, databaseUnregLookup{
 		sqlite:  d.db,
 		pg:      d.pgDB,
-		timeout: unregDBTimeout(d.config),
+		timeout: unregDBTimeout(d.GetConfig()),
 	})
 }
 

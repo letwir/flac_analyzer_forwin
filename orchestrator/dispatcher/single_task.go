@@ -30,11 +30,18 @@ func (d *Dispatcher) ExpandSingleFile(payload TaskPayload) ([]TaskPayload, error
 	if err != nil {
 		return nil, fmt.Errorf("inspect CUE metadata: %w", err)
 	}
+	return ExpandCueTasks(payload, cue), nil
+}
+
+// ExpandCueTasks is the pure morphism mapping a file-level TaskPayload and
+// optional CUE inspection result into track-level tasks with FileTrackCount set.
+func ExpandCueTasks(payload TaskPayload, cue *CueInspectResult) []TaskPayload {
 	if cue == nil || len(cue.Tracks) == 0 {
 		payload.TrackNumber = 1
 		payload.StartSample = 0
 		payload.EndSample = 0
-		return []TaskPayload{payload}, nil
+		payload.FileTrackCount = 1
+		return []TaskPayload{payload}
 	}
 	tasks := make([]TaskPayload, 0, len(cue.Tracks))
 	for _, tr := range cue.Tracks {
@@ -43,9 +50,10 @@ func (d *Dispatcher) ExpandSingleFile(payload TaskPayload) ([]TaskPayload, error
 		t.SampleRate = cue.SampleRate
 		t.Title, t.Artist = tr.Title.String(), tr.Artist.String()
 		t.Album, t.AlbumArtist = cue.Album.String(), cue.AlbumArtist.String()
+		t.FileTrackCount = len(cue.Tracks)
 		tasks = append(tasks, t)
 	}
-	return tasks, nil
+	return tasks
 }
 
 func (d *Dispatcher) RunSingleTask(ctx context.Context, task TaskPayload) (bool, error) {

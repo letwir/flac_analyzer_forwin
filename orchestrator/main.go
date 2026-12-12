@@ -95,6 +95,18 @@ func run() (exitCode int) {
 		defer elog.Close()
 	}
 
+	if _, err := dispatcher.EnsureSchemaVersionsLoaded(); err != nil {
+		logger.FatalErrorLog(
+			"スキーマバージョン設定エラー",
+			"schema_versions.toml の読み込みまたは検証に失敗いたしましたわ！",
+			"リポジトリルートに有効な 'schema_versions.toml' が存在すること（または環境変数 FLAC_SCHEMA_VERSIONS_PATH）をご確認くださいませ。",
+			"Schema versions configuration error",
+			"Failed to load or validate schema_versions.toml.",
+			"Please ensure a valid 'schema_versions.toml' exists at the repository root or set FLAC_SCHEMA_VERSIONS_PATH.",
+			err,
+		)
+	}
+
 	// 2. Load and validate config via pure functor
 	rawCfg, dispConfig, err := config.LoadFromFile(configPath, totalRamGB, numCPU, logLevelStr, elog)
 	if err != nil {
@@ -287,16 +299,18 @@ func run() (exitCode int) {
 	log.Printf("Dispatcher started with %d workers (Downstream: %d, Demucs Limit: %d, MaxRamRatio: %.1f%%, VirtualLock: %v, LogLevel: %v)\n",
 		dispConfig.NumWorkers, dispConfig.MaxDownstreamTracks, dispConfig.DemucsConcurrentLimit, dispConfig.MaxRamRatio*100, enableVirtualLock, dispConfig.LogLevel)
 
-	// 5.1 Start DLQ Auto-Retry Scheduler
-	disp.StartDlqRetryScheduler(context.Background())
+	// 5.1 Start DLQ Auto-Retry Scheduler & Config File Watcher under shared shutdown context
+	bgCtx, cancelBg := context.WithCancel(context.Background())
+	defer cancelBg()
 
-	// 5.2 Start Config File Watcher
-	watcherCtx, cancelWatcher := context.WithCancel(context.Background())
-	defer cancelWatcher()
-	startConfigFileWatcher(watcherCtx, configPath, disp, totalRamGB, numCPU, logLevelStr, elog, dispConfig.ConfigWatchIntervalSec)
+	disp.StartDlqRetryScheduler(bgCtx)
+
+	// 5.2 Start Config File Watcher (instance-scoped reloader shared with HTTP /reload)
+	reloader := NewConfigReloader(disp, configPath, totalRamGB, numCPU, logLevelStr, elog)
+	reloader.StartFileWatcher(bgCtx, dispConfig.ConfigWatchIntervalSec)
 
 	// 6. Setup Task Receiver and Admin HTTP Server
-	srv := setupTaskServer(disp, configPath, totalRamGB, numCPU, logLevelStr, elog)
+	srv := setupTaskServer(disp, reloader)
 
 	go func() {
 		log.Println("Listening for tasks on :8080/task (Admin: /reload, /config)")
@@ -319,6 +333,7 @@ func run() (exitCode int) {
 	<-stop
 
 	log.Println("Shutting down Orchestrator...")
+	cancelBg()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

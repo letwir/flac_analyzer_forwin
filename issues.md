@@ -335,3 +335,30 @@
   - `CheckHashExistsInPostgres` / `LookupAnalysisSnapshotByHash` / `ingester.py --check-hash` が v2.2 未完了レコードをスキップせず、リネーム済み旧レコードも `AnalysisRowID` 紐付けで安全に上書き昇格するよう修正。
   - `validateAnalysisWrite` / `UpsertTrackDirectly` で `FullAnalysis` 時に限り `xmin` 楽観ロック下で旧 v1 `audio_hash` からの更新を許可（`MixOnly` / `StemsOnly` の部分マージ保護は維持）。
   - `StatsTracker.SetQueueLength` / `refreshQueueLengthMetric` により `analyzer_queue_length` が SQLite 実待機数（`CountWaitingTasks()`）を正確に公開するよう修正。
+
+---
+
+## v2.2 圏論的疎結合リファクタリング ロードマップ (`goal:v2.2-categorical-decoupling`, branch: `v2.2`)
+
+**大目標:** Go オーケストレーター (`orchestrator/`) 先行でセキュリティ・並行性バグ、グローバル状態/隠れ副作用、二重管理、God Struct (`Dispatcher`) を解消し、その後 Python 側（デッドコード削除・IO 境界分離・`analyzer/` 純粋関数化）を段階的に疎結合化する。
+
+### Go Phase 0 — セキュリティ・並行性・正確性バグ修正
+- [x] **G0-B1 【Security】`/config`・`/reload` の `DatabaseURL` / `EventLog` / 秘匿環境変数漏洩防止** (`config.Config` の `json:"-"` + `PublicView()`)
+- [x] **G0-B6 【Concurrency】`DemucsDaemonPool` の無ロックフィールド参照/終了修正** (`IsAlive()`, `TaskCount()`, `ForceClose()` + `p.mu` 外での `Close()` 待機)
+- [x] **G0-B7 【Fix】`-single-file` の `ExpandSingleFile` における `FileTrackCount` 未設定修正** (純粋射 `ExpandCueTasks` を `/task` と共有化)
+- [x] **G0-B8 【Fix】`state/db.go` の非同期エラー握りつぶし・`Close()` 競合・`OpenReadOnly` nil-channel ハング修正** (`writerWg`・`closeMu`・`ErrReadOnlyDB`/`ErrDBClosed`・`ResetStaleTasks`/`claimSingleTask` の単一ライター化)
+
+### Go Phase 3 — グローバル状態・純粋性・ポート分離
+- [x] **G3A 【Arch】Config 純粋化・インスタンス単位 `ConfigReloader`・`schema_versions.toml` 非パニック初期化・`Dispatcher` ライフサイクル管理** (`NormalizeConfig` 非破壊化、`DecideAnalysisWithVersions`、`EnsureSchemaVersionsLoaded`、`lifecycleCtx` によるバックグラウンドループ停止、`d.GetConfig()` 統一)
+- [ ] **G3B 【Arch】`SystemObserver` / `Clock` / `GpuMonitor` インスタンス化 & `TelemetrySink` (`TaskOutcome` enum 統一) & `GetAvailableMemory()` 重複除去**
+
+### Go Phase 4 — Admission 単一化・永続層ポート分離
+- [ ] **G4 【Arch】`AdmissionController` 単一化（レガシー `ramAdmissions` / `EvaluateGoNoGo` 削除）、`state.ReadStore`/`QueueStore` 分離、`CatalogRepository` & `IngestStore` 抽出**
+
+### Go Phase 5 — IPC ジェネリック化 & `Dispatcher` スリム化
+- [ ] **G5 【Arch】`ProcessPool[C]` 統合、`ScriptRunner`/`CueExpander` 抽出（ダミー `&Dispatcher{}` 撤去）、`executeDemucsStage` 分割、`TrackFeatureBundle` 型導入**
+
+### Python Phase 0〜2 — Go 先行完了後に実施
+- [ ] **P0 【Fix】Python 実バグ修正** (`demucs_daemon.py` `handle_decode_mix` SR、`librosa_dsp.py` `import torch` 除去、`flac_decode.py` MD5 フォールバック、`ingester.py` DLQ `harmonics`、`zig/` `demucs` タグ欠落)
+- [ ] **P1 【Cleanup】未使用レガシー Python スクリプト削除** (`pipeline.py`, `main.py`, `analyze_pre/`, `flac_getinfo.py`, `check_db.py`, `worker/worker_{demucs,librosa,essentia,tensor,daemon}.py`) & `infra/` 層抽出
+- [ ] **P2 【Arch】`analyzer/` 純粋関数化 & `models.py` 分離**

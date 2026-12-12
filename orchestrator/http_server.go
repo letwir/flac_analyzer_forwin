@@ -17,27 +17,49 @@ import (
 	"flac_analyzer/orchestrator/logger"
 )
 
-var reloadMutex sync.Mutex
+// ConfigReloader serializes configuration hot-reloads per server/watcher instance
+// instead of relying on package-global synchronization state.
+type ConfigReloader struct {
+	mu               sync.Mutex
+	disp             *dispatcher.Dispatcher
+	configPath       string
+	totalRamGB       float64
+	numCPU           int
+	explicitLogLevel string
+	elog             logger.EventLogger
+}
 
-// reloadConfiguration reloads the TOML configuration from disk and applies changes dynamically.
-// SideEffectFn: reloadConfiguration
-func reloadConfiguration(
+// NewConfigReloader creates an instance-scoped configuration reloader.
+func NewConfigReloader(
 	disp *dispatcher.Dispatcher,
 	configPath string,
 	totalRamGB float64,
 	numCPU int,
 	explicitLogLevel string,
 	elog logger.EventLogger,
-) (map[string]string, error) {
-	reloadMutex.Lock()
-	defer reloadMutex.Unlock()
+) *ConfigReloader {
+	return &ConfigReloader{
+		disp:             disp,
+		configPath:       configPath,
+		totalRamGB:       totalRamGB,
+		numCPU:           numCPU,
+		explicitLogLevel: explicitLogLevel,
+		elog:             elog,
+	}
+}
 
-	_, newDispConfig, err := config.LoadFromFile(configPath, totalRamGB, numCPU, explicitLogLevel, elog)
+// Reload reloads the TOML configuration from disk and applies changes dynamically.
+// SideEffectFn: Reload
+func (r *ConfigReloader) Reload() (map[string]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	_, newDispConfig, err := config.LoadFromFile(r.configPath, r.totalRamGB, r.numCPU, r.explicitLogLevel, r.elog)
 	if err != nil {
 		return nil, fmt.Errorf("reload failed: %w", err)
 	}
 
-	diff := disp.UpdateConfig(*newDispConfig)
+	diff := r.disp.UpdateConfig(*newDispConfig)
 	if len(diff) > 0 {
 		log.Printf("==========================================================================")
 		log.Printf(" 🔄 [Config Reload] Configuration reloaded successfully (%d changes)", len(diff))
@@ -51,24 +73,15 @@ func reloadConfiguration(
 	return diff, nil
 }
 
-// startConfigFileWatcher monitors config.toml on disk and auto-reloads upon atomic file modifications.
-// SideEffectFn: startConfigFileWatcher
-func startConfigFileWatcher(
-	ctx context.Context,
-	configPath string,
-	disp *dispatcher.Dispatcher,
-	totalRamGB float64,
-	numCPU int,
-	explicitLogLevel string,
-	elog logger.EventLogger,
-	intervalSec int,
-) {
+// StartFileWatcher monitors config.toml on disk and auto-reloads upon atomic file modifications.
+// SideEffectFn: StartFileWatcher
+func (r *ConfigReloader) StartFileWatcher(ctx context.Context, intervalSec int) {
 	if intervalSec <= 0 {
 		intervalSec = 600
 	}
 	go func() {
 		var lastModTime time.Time
-		if fi, err := os.Stat(configPath); err == nil {
+		if fi, err := os.Stat(r.configPath); err == nil {
 			lastModTime = fi.ModTime()
 		}
 
@@ -80,7 +93,7 @@ func startConfigFileWatcher(
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				fi, err := os.Stat(configPath)
+				fi, err := os.Stat(r.configPath)
 				if err != nil {
 					continue
 				}
@@ -88,8 +101,8 @@ func startConfigFileWatcher(
 					lastModTime = fi.ModTime()
 					// Small debounce sleep for atomic editor saves
 					time.Sleep(300 * time.Millisecond)
-					log.Printf("[FileWatcher] Detected change in %s, reloading configuration...", configPath)
-					if _, err := reloadConfiguration(disp, configPath, totalRamGB, numCPU, explicitLogLevel, elog); err != nil {
+					log.Printf("[FileWatcher] Detected change in %s, reloading configuration...", r.configPath)
+					if _, err := r.Reload(); err != nil {
 						log.Printf("[WARN] [FileWatcher] Config reload failed: %v", err)
 					}
 				} else if lastModTime.IsZero() {
@@ -104,11 +117,7 @@ func startConfigFileWatcher(
 // SideEffectFn: setupTaskServer
 func setupTaskServer(
 	disp *dispatcher.Dispatcher,
-	configPath string,
-	totalRamGB float64,
-	numCPU int,
-	logLevelStr string,
-	elog logger.EventLogger,
+	reloader *ConfigReloader,
 ) *http.Server {
 	mux := http.NewServeMux()
 	cueInspectSem := make(chan struct{}, 8)
@@ -160,25 +169,11 @@ func setupTaskServer(
 			}
 		}
 
-		// 2. Expand into track-level tasks
-		disp.RegisterFileTracks(payload.FlacPath, len(cueRes.Tracks))
+		// 2. Expand into track-level tasks via shared pure CUE expansion morphism
+		batchTasks := dispatcher.ExpandCueTasks(payload, cueRes)
+		disp.RegisterFileTracks(payload.FlacPath, len(batchTasks))
 		enqueuedCount := 0
 		skippedCount := 0
-
-		var batchTasks []dispatcher.TaskPayload
-		for _, tr := range cueRes.Tracks {
-			taskItem := payload
-			taskItem.TrackNumber = tr.TrackNumber
-			taskItem.StartSample = tr.StartSample
-			taskItem.EndSample = tr.EndSample
-			taskItem.SampleRate = cueRes.SampleRate
-			taskItem.Title = tr.Title.String()
-			taskItem.Artist = tr.Artist.String()
-			taskItem.Album = cueRes.Album.String()
-			taskItem.AlbumArtist = cueRes.AlbumArtist.String()
-			taskItem.FileTrackCount = len(cueRes.Tracks)
-			batchTasks = append(batchTasks, taskItem)
-		}
 
 		results, dbErr := disp.EnqueueDurableBatch(batchTasks)
 		if dbErr != nil {
@@ -211,7 +206,11 @@ func setupTaskServer(
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		diff, err := reloadConfiguration(disp, configPath, totalRamGB, numCPU, logLevelStr, elog)
+		if reloader == nil {
+			http.Error(w, "Config reloader unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		diff, err := reloader.Reload()
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -227,11 +226,11 @@ func setupTaskServer(
 			"status":         "success",
 			"message":        "Configuration reloaded successfully",
 			"changes":        diff,
-			"current_config": disp.GetConfig(),
+			"current_config": disp.GetConfig().PublicView(),
 		})
 	})
 
-	// GET /config (Inspect current active configuration)
+	// GET /config (Inspect current active configuration; credentials redacted)
 	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -239,7 +238,7 @@ func setupTaskServer(
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(disp.GetConfig())
+		_ = json.NewEncoder(w).Encode(disp.GetConfig().PublicView())
 	})
 
 	return &http.Server{

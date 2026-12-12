@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -141,5 +143,48 @@ func TestNormalizeConfigMaxDownstreamTracks(t *testing.T) {
 	cfgClamped := NormalizeConfig(&RawConfig{Orchestrator: OrchestratorConfig{NumWorkers: 2, MaxDownstreamTracks: 10}}, 32.0, 8, "", nil)
 	if cfgClamped.MaxDownstreamTracks != 2 {
 		t.Fatalf("clamped MaxDownstreamTracks = %d, want 2", cfgClamped.MaxDownstreamTracks)
+	}
+}
+
+func TestNormalizeConfigDoesNotMutateRawInput(t *testing.T) {
+	raw := &RawConfig{
+		Orchestrator: OrchestratorConfig{
+			DemucsConcurrentLimit: 4,
+			MaxRamRatio:           0,
+			CpuWorkerRatio:        0,
+			ShmExpansionRatio:     0,
+		},
+	}
+	_ = NormalizeConfig(raw, 64.0, 16, "", nil)
+
+	if raw.Orchestrator.DemucsConcurrentLimit != 4 {
+		t.Fatalf("NormalizeConfig mutated DemucsConcurrentLimit: got %d want 4", raw.Orchestrator.DemucsConcurrentLimit)
+	}
+	if raw.Orchestrator.MaxRamRatio != 0 || raw.Orchestrator.CpuWorkerRatio != 0 || raw.Orchestrator.ShmExpansionRatio != 0 {
+		t.Fatalf("NormalizeConfig mutated zero default fields on RawConfig: %+v", raw.Orchestrator)
+	}
+}
+
+func TestConfigPublicViewRedactsSecrets(t *testing.T) {
+	cfg := Config{
+		NumWorkers:  4,
+		DatabaseURL: "postgres://u:secret_pw@localhost/db",
+		PythonEnv: map[string]string{
+			"OMP_NUM_THREADS": "2",
+			"DB_PASSWORD":     "hunter2",
+		},
+	}
+	rawJSON, err := json.Marshal(cfg.PublicView())
+	if err != nil {
+		t.Fatalf("marshal PublicView: %v", err)
+	}
+	s := string(rawJSON)
+	for _, forbidden := range []string{"secret_pw", "hunter2", "DatabaseURL", "EventLog"} {
+		if strings.Contains(s, forbidden) {
+			t.Fatalf("PublicView JSON leaked %q: %s", forbidden, s)
+		}
+	}
+	if !strings.Contains(s, `"OMP_NUM_THREADS":"2"`) {
+		t.Fatalf("PublicView dropped non-sensitive env var: %s", s)
 	}
 }

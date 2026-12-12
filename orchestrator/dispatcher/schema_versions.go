@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -18,23 +19,77 @@ type SchemaVersions struct {
 	HarmonicsSchemaVersion string `toml:"harmonics_schema_version"`
 }
 
-// Package-level SSOT values loaded at startup from schema_versions.toml.
+// Package-level SSOT values loaded from schema_versions.toml.
+// init() loads them best-effort without panicking; startup entrypoints should
+// call EnsureSchemaVersionsLoaded() to surface missing/invalid SSOT files cleanly.
 var (
+	schemaVersionsMu               sync.RWMutex
+	schemaVersionsInitErr          error
 	AnalysisSchemaVersion          int
 	RequiredHarmonicsSchemaVersion string
 )
 
 func init() {
+	_, _ = InitSchemaVersions()
+}
+
+// InitSchemaVersions locates and loads schema_versions.toml into package state,
+// returning an error instead of panicking if the file is absent or malformed.
+func InitSchemaVersions() (SchemaVersions, error) {
 	path, err := resolveSchemaVersionsPath()
 	if err != nil {
-		panic(fmt.Sprintf("failed to locate %s: %v", schemaVersionsFilename, err))
+		err = fmt.Errorf("failed to locate %s: %w", schemaVersionsFilename, err)
+		schemaVersionsMu.Lock()
+		schemaVersionsInitErr = err
+		schemaVersionsMu.Unlock()
+		return SchemaVersions{}, err
 	}
 	versions, err := LoadSchemaVersions(path)
 	if err != nil {
-		panic(fmt.Sprintf("failed to load %s (%s): %v", schemaVersionsFilename, path, err))
+		err = fmt.Errorf("failed to load %s (%s): %w", schemaVersionsFilename, path, err)
+		schemaVersionsMu.Lock()
+		schemaVersionsInitErr = err
+		schemaVersionsMu.Unlock()
+		return SchemaVersions{}, err
 	}
+	SetSchemaVersions(versions)
+	return versions, nil
+}
+
+// EnsureSchemaVersionsLoaded verifies that schema_versions.toml has been loaded
+// successfully (re-attempting resolution if initial package init failed).
+func EnsureSchemaVersionsLoaded() (SchemaVersions, error) {
+	schemaVersionsMu.RLock()
+	loaded := schemaVersionsInitErr == nil && AnalysisSchemaVersion > 0 && RequiredHarmonicsSchemaVersion != ""
+	current := SchemaVersions{
+		AnalysisSchemaVersion:  AnalysisSchemaVersion,
+		HarmonicsSchemaVersion: RequiredHarmonicsSchemaVersion,
+	}
+	schemaVersionsMu.RUnlock()
+	if loaded {
+		return current, nil
+	}
+	return InitSchemaVersions()
+}
+
+// CurrentSchemaVersions returns the active SchemaVersions snapshot.
+func CurrentSchemaVersions() SchemaVersions {
+	schemaVersionsMu.RLock()
+	defer schemaVersionsMu.RUnlock()
+	return SchemaVersions{
+		AnalysisSchemaVersion:  AnalysisSchemaVersion,
+		HarmonicsSchemaVersion: RequiredHarmonicsSchemaVersion,
+	}
+}
+
+// SetSchemaVersions updates the active SchemaVersions snapshot (useful for
+// explicit startup injection and deterministic testing).
+func SetSchemaVersions(versions SchemaVersions) {
+	schemaVersionsMu.Lock()
+	defer schemaVersionsMu.Unlock()
 	AnalysisSchemaVersion = versions.AnalysisSchemaVersion
 	RequiredHarmonicsSchemaVersion = versions.HarmonicsSchemaVersion
+	schemaVersionsInitErr = nil
 }
 
 // LoadSchemaVersions parses and validates schema_versions.toml from an explicit file path.

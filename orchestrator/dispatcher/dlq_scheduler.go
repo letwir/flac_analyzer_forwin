@@ -29,7 +29,23 @@ func (d *Dispatcher) TriggerDlqRetry(ctx context.Context) error {
 // StartDlqRetryScheduler starts background periodic execution of retry_ingest.py according to config.
 // SideEffectFn: StartDlqRetryScheduler
 func (d *Dispatcher) StartDlqRetryScheduler(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, cancelRun := context.WithCancel(ctx)
+	var stopLifecycleWatch func() bool
+	if d.lifecycleCtx != nil {
+		stopLifecycleWatch = context.AfterFunc(d.lifecycleCtx, cancelRun)
+	}
+
 	go func() {
+		defer func() {
+			if stopLifecycleWatch != nil {
+				stopLifecycleWatch()
+			}
+			cancelRun()
+		}()
+
 		cfg := d.GetConfig()
 		if !cfg.EnableDlqRetry {
 			d.LogInfo("[DLQ] Auto retry disabled via config (enable_dlq_retry = false)")
@@ -38,7 +54,7 @@ func (d *Dispatcher) StartDlqRetryScheduler(ctx context.Context) {
 
 		// 1. Run immediately on startup in a separate goroutine
 		go func() {
-			_ = d.TriggerDlqRetry(ctx)
+			_ = d.TriggerDlqRetry(runCtx)
 		}()
 
 		// 2. Periodic ticker if interval > 0
@@ -53,14 +69,14 @@ func (d *Dispatcher) StartDlqRetryScheduler(ctx context.Context) {
 
 		for {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				return
 			case <-ticker.C:
 				currentCfg := d.GetConfig()
 				if !currentCfg.EnableDlqRetry {
 					continue
 				}
-				_ = d.TriggerDlqRetry(ctx)
+				_ = d.TriggerDlqRetry(runCtx)
 			}
 		}
 	}()

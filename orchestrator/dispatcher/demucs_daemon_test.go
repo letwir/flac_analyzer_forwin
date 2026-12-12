@@ -428,3 +428,33 @@ func TestPoolRecycleFailureFreesCapacity(t *testing.T) {
 	pool.Release(client2)
 	pool.Close()
 }
+
+func TestDemucsClientSafeAccessorsAndConcurrentClose(t *testing.T) {
+	c := fakeClient(7)
+	if !c.IsAlive() {
+		t.Fatal("expected new fakeClient to be alive")
+	}
+	if c.TaskCount() != 0 {
+		t.Fatalf("expected TaskCount 0, got %d", c.TaskCount())
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = c.IsAlive()
+			_ = c.TaskCount()
+			_ = c.ForceClose()
+		}()
+	}
+	wg.Wait()
+
+	if c.IsAlive() {
+		t.Fatal("expected client to be dead after ForceClose")
+	}
+	// Idempotent second ForceClose must not panic or error.
+	if err := c.ForceClose(); err != nil {
+		t.Fatalf("second ForceClose returned error: %v", err)
+	}
+}

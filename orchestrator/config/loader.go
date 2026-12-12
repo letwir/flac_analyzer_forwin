@@ -35,6 +35,7 @@ func LoadFromFile(
 }
 
 // NormalizeConfig transforms a RawConfig and hardware specs into a validated Config domain object.
+// It operates on a local copy of RawConfig so the caller's AST is never mutated.
 // PureMorph: NormalizeConfig
 func NormalizeConfig(
 	raw *RawConfig,
@@ -43,6 +44,12 @@ func NormalizeConfig(
 	explicitLogLevel string,
 	elog logger.EventLogger,
 ) *Config {
+	var working RawConfig
+	if raw != nil {
+		working = *raw
+	}
+	raw = &working
+
 	// 1. Defaults for dynamic scaling
 	if raw.Orchestrator.MaxRamRatio <= 0 {
 		raw.Orchestrator.MaxRamRatio = 0.625

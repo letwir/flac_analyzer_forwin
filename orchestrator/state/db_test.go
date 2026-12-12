@@ -1,6 +1,7 @@
 package state
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -507,5 +508,97 @@ func TestBatchTransaction(t *testing.T) {
 	}
 	if results2[0] || results2[1] {
 		t.Fatalf("Expected both not to run on second try")
+	}
+}
+
+func TestReadOnlyDBRejectsMutatingOperationsWithoutBlocking(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ro_guard.db")
+	wdb, err := InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	if _, err := wdb.CheckOrInsertWithPayload("/song.flac", 1, `{"trackNumber":1}`, false); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+	if err := wdb.Close(); err != nil {
+		t.Fatalf("close writable db: %v", err)
+	}
+
+	ro, err := OpenReadOnly(dbPath)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	defer ro.Close()
+
+	// Read queries succeed on read-only DB.
+	waiting, err := ro.CountWaitingTasks()
+	if err != nil || waiting != 1 {
+		t.Fatalf("CountWaitingTasks on RO db = (%d, %v), want (1, nil)", waiting, err)
+	}
+
+	// Mutating operations return ErrReadOnlyDB immediately instead of blocking on nil opQueue.
+	if err := ro.UpdateStatus("/song.flac", 1, StatusCompleted, ""); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("UpdateStatus on RO db err=%v want ErrReadOnlyDB", err)
+	}
+	if _, err := ro.CheckOrInsertBatch([]CheckOrInsertTask{{FilePath: "/song2.flac", TrackNumber: 1}}); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("CheckOrInsertBatch on RO db err=%v want ErrReadOnlyDB", err)
+	}
+	if _, err := ro.ClaimPendingTasks(1); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("ClaimPendingTasks on RO db err=%v want ErrReadOnlyDB", err)
+	}
+	if _, err := ro.ResetStaleTasks(); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("ResetStaleTasks on RO db err=%v want ErrReadOnlyDB", err)
+	}
+	if _, err := ro.ClaimSingleTask("/song.flac", 1, "{}", false, false); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("ClaimSingleTask on RO db err=%v want ErrReadOnlyDB", err)
+	}
+	if err := ro.ParkTaskForRetry("/song.flac", 1, "busy", 5); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("ParkTaskForRetry on RO db err=%v want ErrReadOnlyDB", err)
+	}
+	if _, err := ro.RequeueRetryableTasks(1, 0); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("RequeueRetryableTasks on RO db err=%v want ErrReadOnlyDB", err)
+	}
+	if err := ro.Flush(); !errors.Is(err, ErrReadOnlyDB) {
+		t.Fatalf("Flush on RO db err=%v want ErrReadOnlyDB", err)
+	}
+}
+
+func TestCloseDrainsPendingAsyncUpdatesAndIsIdempotent(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "drain_close.db")
+	db, err := InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	if _, err := db.CheckOrInsertWithPayload("/drain.flac", 1, `{"trackNumber":1}`, false); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// Enqueue async UpdateStatus and immediately call Close() without Flush():
+	// Close() must wait for writerLoop to commit before closing conn.
+	if err := db.UpdateStatus("/drain.flac", 1, StatusCompleted, ""); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("first Close: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("second Close should be idempotent, got: %v", err)
+	}
+	if err := db.UpdateStatus("/drain.flac", 1, StatusFailed, "after close"); !errors.Is(err, ErrDBClosed) {
+		t.Fatalf("UpdateStatus after Close err=%v want ErrDBClosed", err)
+	}
+
+	// Re-open read-only and verify the async update was persisted before conn closed.
+	ro, err := OpenReadOnly(dbPath)
+	if err != nil {
+		t.Fatalf("reopen RO: %v", err)
+	}
+	defer ro.Close()
+	st, err := ro.GetTaskState("/drain.flac", 1)
+	if err != nil {
+		t.Fatalf("GetTaskState: %v", err)
+	}
+	if st.Status != StatusCompleted {
+		t.Fatalf("persisted status=%s want=%s", st.Status, StatusCompleted)
 	}
 }
