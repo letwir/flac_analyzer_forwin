@@ -19,37 +19,18 @@ if REPO_ROOT not in sys.path:
 
 import numpy as np
 
-import shm_interop
 from analyzer import AudioContext, extract_mel_patches, librosa_extractor, run_essentia_serialized
 from analyzer.config_generator import load_analyzer_toml
 from analyzer.harmonics_pipeline import extract_harmonics_from_stems
+from infra.stem_io import (
+    close_stem_samples as _close_stem_samples,
+    nest_stem_features as _nest_stem_features,
+    open_stem_samples as _open_stem_samples,
+)
 
 
 def setup_logger() -> None:
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s] [WorkerCPU] %(message)s", handlers=[logging.StreamHandler(sys.stderr)])
-
-
-def _open_stem_samples(info: dict[str, Any]) -> tuple[Any, np.ndarray]:
-    if info.get("storage_type", "shm") == "file" and info.get("file_path") and os.path.exists(info["file_path"]):
-        return None, np.load(info["file_path"], mmap_mode="r")
-    return shm_interop.attach_shm_read_only(info.get("shm_tag", ""), tuple(info["shape"]), info["dtype"], file_size=info.get("file_size", 0))
-
-
-def _close_stem_samples(shm: Any, y_np: np.ndarray) -> None:
-    try:
-        if shm is not None:
-            shm.close()
-    finally:
-        mmap_handle = getattr(y_np, "_mmap", None)
-        if mmap_handle is not None:
-            mmap_handle.close()
-
-
-def _nest_stem_features(extracted: dict[str, Any]) -> dict[str, Any]:
-    nested: dict[str, Any] = {"demucs": {}}
-    for stem_name, features in extracted.items():
-        (nested if stem_name == "mix" else nested["demucs"])[stem_name] = features
-    return nested
 
 
 def _serialize_librosa_features(raw_features: Any, track_hash: str) -> Any:

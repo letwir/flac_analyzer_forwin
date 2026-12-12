@@ -17,31 +17,12 @@ import gc
 import numpy as np
 import torch
 
-import shm_interop
 from analyzer import extract_tensor_features
-
-
-def _open_stem_samples(info: dict[str, Any]) -> tuple[Any, np.ndarray]:
-    if info.get("storage_type", "shm") == "file" and info.get("file_path") and os.path.exists(info["file_path"]):
-        return None, np.load(info["file_path"], mmap_mode="r")
-    return shm_interop.attach_shm_read_only(info.get("shm_tag", ""), tuple(info["shape"]), info["dtype"], file_size=info.get("file_size", 0))
-
-
-def _close_stem_samples(shm: Any, y_np: np.ndarray) -> None:
-    try:
-        if shm is not None:
-            shm.close()
-    finally:
-        mmap_handle = getattr(y_np, "_mmap", None)
-        if mmap_handle is not None:
-            mmap_handle.close()
-
-
-def _nest_stem_features(extracted: dict[str, Any]) -> dict[str, Any]:
-    nested: dict[str, Any] = {"demucs": {}}
-    for stem_name, features in extracted.items():
-        (nested if stem_name == "mix" else nested["demucs"])[stem_name] = features
-    return nested
+from infra.stem_io import (
+    close_stem_samples as _close_stem_samples,
+    nest_stem_features as _nest_stem_features,
+    open_stem_samples as _open_stem_samples,
+)
 
 
 def handle_extract_gpu(payload: dict[str, Any], device: torch.device) -> dict[str, Any]:

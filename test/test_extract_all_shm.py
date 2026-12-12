@@ -35,9 +35,9 @@ for stem in stems:
 
 print("Created 7 SHM arenas successfully.", flush=True)
 
-# 2. Spawn worker_daemon.py
+# 2. Spawn worker_cpu_daemon.py
 p = subprocess.Popen(
-    [sys.executable, "-u", str(Path(__file__).resolve().parents[1] / "worker" / "worker_daemon.py")],
+    [sys.executable, "-u", str(Path(__file__).resolve().parents[1] / "worker" / "worker_cpu_daemon.py")],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,
@@ -56,10 +56,10 @@ print("Waiting for ready signal...", flush=True)
 ready = p.stdout.readline()
 print("Ready:", ready.strip(), flush=True)
 
-# 3. Send extract_all request
+# 3. Send extract_cpu request
 req = {
     "id": "req-test-1",
-    "action": "extract_all",
+    "action": "extract_cpu",
     "payload": {
         "sr": sr,
         "track_hash": "test_hash_12345",

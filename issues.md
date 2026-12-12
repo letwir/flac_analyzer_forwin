@@ -360,5 +360,5 @@
 
 ### Python Phase 0〜2 — Go 先行完了後に実施
 - [x] **P0 【Fix】Python 実バグ修正** (`demucs_daemon.py` `handle_decode_mix` SR 44100 Hz 統一、`librosa_dsp.py` `import torch` 除去＋純 NumPy FFT NAP、`flac_decode.py` 16/24/32-bit LE PCM MD5 フォールバック、`ingester.py` DLQ `harmonics` 永続化、`zig/repair_flac_tags.py`・`check_tag_consistency.py` の `features["demucs"]` タグ欠落修正)
-- [ ] **P1 【Cleanup】未使用レガシー Python スクリプト削除** (`pipeline.py`, `main.py`, `analyze_pre/`, `flac_getinfo.py`, `check_db.py`, `worker/worker_{demucs,librosa,essentia,tensor,daemon}.py`) & `infra/` 層抽出
+- [x] **P1 【Cleanup】未使用レガシー Python スクリプト削除** (`pipeline.py`, `main.py`, `analyze_pre/`, `flac_getinfo.py`, `check_db.py`, `worker/worker_{demucs,librosa,essentia,tensor,daemon}.py` 削除) & `infra/` 層抽出 (`infra/config.py`, `infra/stem_io.py`, `infra/feature_tags.py`)
 - [ ] **P2 【Arch】`analyzer/` 純粋関数化 & `models.py` 分離**

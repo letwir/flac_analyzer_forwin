@@ -42,30 +42,23 @@ def setup_logger():
         handlers=[logging.StreamHandler(sys.stderr)]
     )
 
+from infra.config import get_database_url as _infra_get_db_url, load_config_toml as _infra_load_config
+from infra.feature_tags import extract_tag_inputs_from_db_features
+
+
 def find_config() -> dict:
-    search_paths = [
-        os.path.join(os.path.dirname(__file__), "config.toml"),
-        os.path.join(PROJECT_ROOT, "config.toml"),
-        os.path.join(os.getcwd(), "config.toml")
-    ]
-    for path in search_paths:
-        if os.path.exists(path):
-            try:
-                with open(path, "rb") as f:
-                    logging.info(f"設定ファイルから設定をロードいたしました: {path}")
-                    return tomllib.load(f)
-            except Exception as e:
-                logging.warning(f"{path} のパース中に警告が発生いたしました: {e}")
-    return {}
+    try:
+        return _infra_load_config()
+    except FileNotFoundError:
+        return {}
+
 
 def get_db_url(config: dict) -> str:
-    db_url = config.get("database", {}).get("url", "")
-    if not db_url:
-        db_url = os.environ.get("FLAC_DB_URL", "")
-    if not db_url:
+    try:
+        return _infra_get_db_url(config)
+    except ValueError:
         logging.error("DB URL が設定ファイルまたは環境変数 FLAC_DB_URL から取得できませんでした。")
         sys.exit(1)
-    return db_url
 
 def build_tags_for_file_group(file_rows: list[tuple]) -> dict[str, str]:
     """
@@ -104,48 +97,10 @@ def build_tags_for_file_group(file_rows: list[tuple]) -> dict[str, str]:
         else:
             prefix = ""
 
-        # 1. predictions カラムからの Essentia 453 クラス確率 (1000倍整数) の算出・抽出
-        essentia_data = {}
-        if isinstance(predictions, dict) and predictions:
-            essentia_data = {"predictions": predictions}
-
-        # 2. features カラムからの Librosa / Stereo / Demucs / ONNX/Tensor 特徴量の算出
-        librosa_data = {}
-        tensor_feats = {}
-        if isinstance(features, dict):
-            mix_feat = features.get("mix", {})
-            demucs_feat = features.get("demucs", {})
-            if isinstance(mix_feat, dict):
-                scalars = mix_feat.get("scalars", {})
-                if not essentia_data and "predictions" in mix_feat:
-                    essentia_data = {"predictions": mix_feat["predictions"]}
-
-                mix_tensor = {
-                    k: v for k, v in mix_feat.items()
-                    if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics")
-                }
-                mix_lib = {"scalars": scalars}
-                if isinstance(mix_feat.get("stereo"), dict):
-                    mix_lib["stereo"] = mix_feat["stereo"]
-                librosa_data["mix"] = mix_lib
-                tensor_feats["mix"] = mix_tensor
-
-            if isinstance(demucs_feat, dict) and demucs_feat:
-                demucs_lib = {}
-                demucs_ten = {}
-                for stem_name, stem_obj in demucs_feat.items():
-                    if not isinstance(stem_obj, dict):
-                        continue
-                    s_lib = {"scalars": stem_obj.get("scalars", {})}
-                    if isinstance(stem_obj.get("stereo"), dict):
-                        s_lib["stereo"] = stem_obj["stereo"]
-                    demucs_lib[stem_name] = s_lib
-                    demucs_ten[stem_name] = {
-                        k: v for k, v in stem_obj.items()
-                        if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics")
-                    }
-                librosa_data["demucs"] = demucs_lib
-                tensor_feats["demucs"] = demucs_ten
+        # 1-2. features / predictions から Librosa / Stereo / Demucs / Tensor / Essentia 入力を抽出
+        librosa_data, essentia_data, tensor_feats = extract_tag_inputs_from_db_features(
+            features, predictions
+        )
 
         # predictions & features & harmonics から計算・タグ生成
         harmonics_data = harmonics if isinstance(harmonics, dict) else None

@@ -6,7 +6,7 @@ from pathlib import Path
 
 print(f"Using python: {sys.executable}", flush=True)
 p = subprocess.Popen(
-    [sys.executable, "-u", str(Path(__file__).resolve().parents[1] / "worker" / "worker_daemon.py")],
+    [sys.executable, "-u", str(Path(__file__).resolve().parents[1] / "worker" / "worker_cpu_daemon.py")],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,

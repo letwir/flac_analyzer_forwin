@@ -40,29 +40,23 @@ def setup_logger():
         handlers=[logging.StreamHandler(sys.stderr)]
     )
 
+from infra.config import get_database_url as _infra_get_db_url, load_config_toml as _infra_load_config
+from infra.feature_tags import extract_tag_inputs_from_db_features
+
+
 def find_config() -> dict:
-    search_paths = [
-        os.path.join(os.path.dirname(__file__), "config.toml"),
-        os.path.join(PROJECT_ROOT, "config.toml"),
-        os.path.join(os.getcwd(), "config.toml")
-    ]
-    for path in search_paths:
-        if os.path.exists(path):
-            try:
-                with open(path, "rb") as f:
-                    return tomllib.load(f)
-            except Exception as e:
-                logging.warning(f"{path} の読み込みに失敗いたしました: {e}")
-    return {}
+    try:
+        return _infra_load_config()
+    except FileNotFoundError:
+        return {}
+
 
 def get_db_url(config: dict) -> str:
-    db_url = config.get("database", {}).get("url", "")
-    if not db_url:
-        db_url = os.environ.get("FLAC_DB_URL", "")
-    if not db_url:
+    try:
+        return _infra_get_db_url(config)
+    except ValueError:
         logging.error("DB URL が設定ファイルまたは環境変数 FLAC_DB_URL から取得できませんでした。")
         sys.exit(1)
-    return db_url
 
 def scan_flac_files(target_dir: str, limit: int = 0) -> list[str]:
     """対象ディレクトリから実在する FLAC ファイル群を高速走査いたしますわ！"""
@@ -147,45 +141,9 @@ def build_expected_tags_for_rows(file_rows: list[tuple]) -> dict[str, str]:
         else:
             prefix = ""
 
-        essentia_data = {}
-        if isinstance(predictions, dict) and predictions:
-            essentia_data = {"predictions": predictions}
-
-        librosa_data = {}
-        tensor_feats = {}
-        if isinstance(features, dict):
-            mix_feat = features.get("mix", {})
-            demucs_feat = features.get("demucs", {})
-            if isinstance(mix_feat, dict):
-                scalars = mix_feat.get("scalars", {})
-                if not essentia_data and "predictions" in mix_feat:
-                    essentia_data = {"predictions": mix_feat["predictions"]}
-                mix_tensor = {
-                    k: v for k, v in mix_feat.items()
-                    if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics")
-                }
-                mix_lib = {"scalars": scalars}
-                if isinstance(mix_feat.get("stereo"), dict):
-                    mix_lib["stereo"] = mix_feat["stereo"]
-                librosa_data["mix"] = mix_lib
-                tensor_feats["mix"] = mix_tensor
-
-            if isinstance(demucs_feat, dict) and demucs_feat:
-                demucs_lib = {}
-                demucs_ten = {}
-                for stem_name, stem_obj in demucs_feat.items():
-                    if not isinstance(stem_obj, dict):
-                        continue
-                    s_lib = {"scalars": stem_obj.get("scalars", {})}
-                    if isinstance(stem_obj.get("stereo"), dict):
-                        s_lib["stereo"] = stem_obj["stereo"]
-                    demucs_lib[stem_name] = s_lib
-                    demucs_ten[stem_name] = {
-                        k: v for k, v in stem_obj.items()
-                        if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics")
-                    }
-                librosa_data["demucs"] = demucs_lib
-                tensor_feats["demucs"] = demucs_ten
+        librosa_data, essentia_data, tensor_feats = extract_tag_inputs_from_db_features(
+            features, predictions
+        )
 
         harmonics_data = harmonics if isinstance(harmonics, dict) else None
         tr_tags = build_flac_tags(
