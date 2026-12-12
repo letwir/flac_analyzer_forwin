@@ -409,53 +409,62 @@ func TestCanReserveRamPure_BudgetAndOverflowBoundaries(t *testing.T) {
 }
 
 func TestRamAdmission_ConcurrentBudgetAndRelease(t *testing.T) {
-	d := &Dispatcher{ramAdmissions: make(map[string]ramAdmission)}
 	total := uint64(16 * 1024 * 1024 * 1024)
 	request := uint64(2 * 1024 * 1024 * 1024)
+	ctrl, err := NewAdmissionController(AdmissionCapacity{
+		HostRAMBytes: ramBudget(total, 0.5),
+	})
+	if err != nil {
+		t.Fatalf("NewAdmissionController: %v", err)
+	}
 	var wg sync.WaitGroup
-	results := make(chan int, 8)
-	for i := range 8 {
+	results := make(chan AdmissionLease, 8)
+	for range 8 {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
-			_, ok := d.reserveRamAdmission(TaskPayload{FlacPath: "track", TrackNumber: i + 1}, ramAdmission{ramBytes: request}, total, 0.5)
-			if ok {
-				results <- i + 1
+			lease, err := ctrl.AtomicReserve(AdmissionPlan{HostRAMBytes: request})
+			if err == nil {
+				results <- lease
 			}
-		}(i)
+		}()
 	}
 	wg.Wait()
 	close(results)
 	admitted := 0
-	for trackNumber := range results {
+	for lease := range results {
 		admitted++
-		task := TaskPayload{FlacPath: "track", TrackNumber: trackNumber}
-		lease := d.ramAdmissions[admissionKey(task)]
-		d.releaseRamAdmission(task, lease)
-		d.releaseRamAdmission(task, lease)
+		ctrl.Release(lease)
+		ctrl.Release(lease) // idempotent double release
 	}
 	if admitted != 4 {
 		t.Fatalf("expected exactly four 2GiB reservations under 8GiB budget, got %d", admitted)
 	}
-	if d.activeInFlightRamBytes != 0 || len(d.ramAdmissions) != 0 {
-		t.Fatalf("all leases must be released, bytes=%d leases=%d", d.activeInFlightRamBytes, len(d.ramAdmissions))
+	if usage := ctrl.Usage(); usage.HostRAMBytes != 0 {
+		t.Fatalf("all leases must be released, used HostRAMBytes=%d", usage.HostRAMBytes)
 	}
 }
 
 func TestRamAdmission_DoubleReleaseKeepsOtherLease(t *testing.T) {
-	d := &Dispatcher{ramAdmissions: make(map[string]ramAdmission)}
 	total, request := uint64(8*1024*1024*1024), uint64(2*1024*1024*1024)
-	a := TaskPayload{FlacPath: "a", TrackNumber: 1}
-	b := TaskPayload{FlacPath: "b", TrackNumber: 1}
-	leaseA, okA := d.reserveRamAdmission(a, ramAdmission{ramBytes: request}, total, 1)
-	leaseB, okB := d.reserveRamAdmission(b, ramAdmission{ramBytes: request}, total, 1)
-	if !okA || !okB {
-		t.Fatal("expected two reservations")
+	ctrl, err := NewAdmissionController(AdmissionCapacity{
+		HostRAMBytes: ramBudget(total, 1.0),
+	})
+	if err != nil {
+		t.Fatalf("NewAdmissionController: %v", err)
 	}
-	d.releaseRamAdmission(a, leaseA)
-	d.releaseRamAdmission(a, leaseA)
-	if d.activeInFlightRamBytes != request || len(d.ramAdmissions) != 1 {
-		t.Fatal("double release must not affect remaining lease")
+	leaseA, errA := ctrl.AtomicReserve(AdmissionPlan{HostRAMBytes: request})
+	leaseB, errB := ctrl.AtomicReserve(AdmissionPlan{HostRAMBytes: request})
+	if errA != nil || errB != nil {
+		t.Fatalf("expected two reservations, errA=%v errB=%v", errA, errB)
 	}
-	d.releaseRamAdmission(b, leaseB)
+	ctrl.Release(leaseA)
+	ctrl.Release(leaseA)
+	if usage := ctrl.Usage(); usage.HostRAMBytes != request {
+		t.Fatalf("double release must not affect remaining lease: used=%d want=%d", usage.HostRAMBytes, request)
+	}
+	ctrl.Release(leaseB)
+	if usage := ctrl.Usage(); usage.HostRAMBytes != 0 {
+		t.Fatalf("expected zero usage after releasing both leases, got %d", usage.HostRAMBytes)
+	}
 }

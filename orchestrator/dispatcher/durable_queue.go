@@ -19,20 +19,6 @@ func (d *Dispatcher) notifyTaskFeeder() {
 	}
 }
 
-func (d *Dispatcher) waitForGatekeeperRetry(delay time.Duration) bool {
-	if delay <= 0 {
-		return true
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return true
-	case <-d.taskFeederCtx.Done():
-		return false
-	}
-}
-
 func (d *Dispatcher) taskFeeder() {
 	defer d.taskFeederWg.Done()
 
@@ -166,13 +152,6 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 }
 
 func (d *Dispatcher) releaseUnstartedTaskAdmission(task TaskPayload) {
-	key := admissionKey(task)
-	d.inFlightMutex.Lock()
-	ramLease, hasRAMLease := d.ramAdmissions[key]
-	d.inFlightMutex.Unlock()
-	if hasRAMLease {
-		d.releaseRamAdmission(task, ramLease)
-	}
 	if lease, ok := d.takeTaskAdmission(task); ok {
 		d.releaseTaskAdmission(task, lease)
 	}
@@ -229,14 +208,4 @@ func decodeQueuedTask(queued state.QueuedTask) (TaskPayload, error) {
 		task.TrackNumber = queued.TrackNumber
 	}
 	return task, nil
-}
-
-func (d *Dispatcher) markTaskMaybeRetry(workerID int, task TaskPayload, attempts int) {
-	reason := fmt.Sprintf("Gatekeeper NOGO persisted after %d attempts; task parked for retry when resources recover", attempts)
-	if err := d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailedMaybeRetry, reason); err != nil {
-		d.LogError("[TaskFeeder] Failed to mark retryable task %s track %d: %v", task.FlacPath, task.TrackNumber, err)
-	}
-	d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeRetryPending)
-	d.refreshQueueLengthMetric()
-	d.LogWarn("[W-%d] [Gatekeeper] %s", workerID, reason)
 }

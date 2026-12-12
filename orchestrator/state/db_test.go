@@ -602,3 +602,48 @@ func TestCloseDrainsPendingAsyncUpdatesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("persisted status=%s want=%s", st.Status, StatusCompleted)
 	}
 }
+
+func TestFileSizeBytesColumnBackfillAndOrdering(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "file_size_backfill.db")
+	db, err := InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+
+	// Seed rows via normal API, then simulate a legacy row whose file_size_bytes=0
+	// while payload_json carries fileSize, and re-open to trigger migration backfill.
+	if _, err := db.CheckOrInsertBatch([]CheckOrInsertTask{
+		{FilePath: "/large.flac", TrackNumber: 1, PayloadJSON: `{"fileSize":900000}`},
+		{FilePath: "/small.flac", TrackNumber: 1, PayloadJSON: `{"fileSize":100000}`},
+	}); err != nil {
+		t.Fatalf("seed batch: %v", err)
+	}
+	if _, err := db.conn.Exec(`UPDATE task_state SET file_size_bytes = 0`); err != nil {
+		t.Fatalf("reset file_size_bytes: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	reopened, err := InitDB(dbPath)
+	if err != nil {
+		t.Fatalf("reopen InitDB: %v", err)
+	}
+	defer reopened.Close()
+
+	var smallSize int64
+	if err := reopened.conn.QueryRow(`SELECT file_size_bytes FROM task_state WHERE file_path = '/small.flac'`).Scan(&smallSize); err != nil {
+		t.Fatalf("read backfilled file_size_bytes: %v", err)
+	}
+	if smallSize != 100000 {
+		t.Fatalf("backfilled file_size_bytes=%d want 100000", smallSize)
+	}
+
+	claimed, err := reopened.ClaimPendingTasksInOrder(2, PendingTaskOrderSizeAscending)
+	if err != nil || len(claimed) != 2 {
+		t.Fatalf("ClaimPendingTasksInOrder = (%d, %v), want 2", len(claimed), err)
+	}
+	if claimed[0].FilePath != "/small.flac" || claimed[1].FilePath != "/large.flac" {
+		t.Fatalf("unexpected size order: %v, %v", claimed[0].FilePath, claimed[1].FilePath)
+	}
+}

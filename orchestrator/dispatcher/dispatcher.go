@@ -53,10 +53,6 @@ type Dispatcher struct {
 	logLevel               LogLevel
 	eventLog               EventLogger
 	skipDupByHash          bool
-	activeInFlightRamBytes uint64
-	inFlightMutex          sync.Mutex
-	ramAdmissions          map[string]ramAdmission
-	ramAdmissionSequence   uint64
 	admissionMu            sync.Mutex
 	admission              *AdmissionController
 	taskLeases             map[string]AdmissionLease
@@ -77,6 +73,28 @@ type Dispatcher struct {
 	sysObserver            sysinfo.SystemObserver
 	clock                  sysinfo.Clock
 	telemetrySink          metrics.TelemetrySink
+	catalogRepo            CatalogRepository
+	ingestStore            IngestStore
+}
+
+func (d *Dispatcher) catalog() CatalogRepository {
+	if d != nil && d.catalogRepo != nil {
+		return d.catalogRepo
+	}
+	if d == nil {
+		return NewPostgresCatalogStore(nil, "")
+	}
+	return NewPostgresCatalogStore(d.pgDB, filepath.Join(findProjectRoot(), "send_failed.db"))
+}
+
+func (d *Dispatcher) ingestRepo() IngestStore {
+	if d != nil && d.ingestStore != nil {
+		return d.ingestStore
+	}
+	if d == nil {
+		return NewPostgresCatalogStore(nil, "")
+	}
+	return NewPostgresCatalogStore(d.pgDB, filepath.Join(findProjectRoot(), "send_failed.db"))
 }
 
 func (d *Dispatcher) observer() sysinfo.SystemObserver {
@@ -175,10 +193,14 @@ func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
 		readyCapacity = 1
 	}
 
+	catalogStore := NewPostgresCatalogStore(pgConn, filepath.Join(parentDir, "send_failed.db"))
+
 	return &Dispatcher{
 		config:                 cfg,
 		db:                     db,
 		pgDB:                   pgConn,
+		catalogRepo:            catalogStore,
+		ingestStore:            catalogStore,
 		taskQueue:              make(chan TaskPayload),
 		workerReadyCh:          make(chan struct{}, readyCapacity),
 		taskWakeCh:             make(chan struct{}, 1),
@@ -192,8 +214,6 @@ func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
 		logLevel:               cfg.LogLevel,
 		eventLog:               cfg.EventLog,
 		skipDupByHash:          cfg.SkipDupByHash,
-		activeInFlightRamBytes: 0,
-		ramAdmissions:          make(map[string]ramAdmission),
 		taskLeases:             make(map[string]AdmissionLease),
 		memoryPressure:         MemoryPressureState{EnterPercent: 90, ResumePercent: 82},
 		parkLogReasons:         make(map[string]time.Time),
@@ -486,7 +506,9 @@ func (d *Dispatcher) Stop() {
 	if d.arenaPool != nil {
 		d.arenaPool.Close()
 	}
-	if d.pgDB != nil {
+	if d.catalogRepo != nil {
+		_ = d.catalogRepo.Close()
+	} else if d.pgDB != nil {
 		_ = d.pgDB.Close()
 	}
 }

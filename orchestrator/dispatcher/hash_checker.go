@@ -1,13 +1,7 @@
-// Package dispatcher provides actors, worker pool coordination, and IO monad execution.
-// Mor: TrackAudioHash -> (AnalysisSnapshot, Error)
 package dispatcher
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"fmt"
-	"time"
 )
 
 const hashSnapshotQuery = `
@@ -20,38 +14,7 @@ LIMIT 1`
 // LookupAnalysisSnapshotByHash retrieves the PostgreSQL snapshot for an audio_hash
 // so duplicate checks can distinguish complete v2.2 rows from legacy incomplete rows.
 func (d *Dispatcher) LookupAnalysisSnapshotByHash(trackHash string) (AnalysisSnapshot, error) {
-	if d.pgDB == nil || trackHash == "" {
-		return AnalysisSnapshot{}, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	var snap AnalysisSnapshot
-	var meta, features, predictions, harmonics string
-	err := d.pgDB.QueryRowContext(ctx, hashSnapshotQuery, trackHash).Scan(
-		&snap.RowID,
-		&snap.AudioHash,
-		&meta,
-		&features,
-		&predictions,
-		&harmonics,
-		&snap.AnalyzedAt,
-		&snap.RowVersion,
-	)
-	if err == sql.ErrNoRows {
-		return AnalysisSnapshot{}, nil
-	}
-	if err != nil {
-		return AnalysisSnapshot{}, fmt.Errorf("postgres audio_hash lookup failed: %w", err)
-	}
-	snap.Exists = true
-	snap.Meta = json.RawMessage(meta)
-	snap.Features = json.RawMessage(features)
-	snap.Predictions = json.RawMessage(predictions)
-	if harmonics != "" {
-		snap.Harmonics = json.RawMessage(harmonics)
-	}
-	return snap, nil
+	return d.catalog().LookupSnapshotByHash(context.Background(), trackHash)
 }
 
 // CheckHashExistsInPostgres reports true only when audio_hash already has a complete

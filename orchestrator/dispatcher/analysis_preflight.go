@@ -3,12 +3,8 @@ package dispatcher
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 const analysisPreflightQuery = `
@@ -38,50 +34,7 @@ type databaseAnalysisSnapshotLookup struct {
 }
 
 func (l databaseAnalysisSnapshotLookup) Lookup(ctx context.Context, requested []unregTrackKey) ([]analysisSnapshotRow, error) {
-	if l.pg == nil {
-		return nil, errors.New("PostgreSQL analysis preflight is unavailable")
-	}
-	if len(requested) == 0 {
-		return nil, nil
-	}
-	paths := make([]string, len(requested))
-	tracks := make([]int, len(requested))
-	for i, key := range requested {
-		paths[i], tracks[i] = key.path, key.trackNumber
-	}
-	queryCtx, cancel := context.WithTimeout(ctx, l.timeout)
-	defer cancel()
-	rows, err := l.pg.QueryContext(queryCtx, analysisPreflightQuery, pq.Array(paths), pq.Array(tracks))
-	if err != nil {
-		return nil, fmt.Errorf("query PostgreSQL analysis snapshots: %w", err)
-	}
-	defer rows.Close()
-
-	result := make([]analysisSnapshotRow, 0, len(requested))
-	for rows.Next() {
-		var row analysisSnapshotRow
-		var path, meta, features, predictions, harmonics string
-		var track int
-		if err := rows.Scan(&row.snapshot.RowID, &path, &track, &row.snapshot.AudioHash, &meta, &features, &predictions, &harmonics, &row.snapshot.AnalyzedAt, &row.snapshot.RowVersion); err != nil {
-			return nil, fmt.Errorf("scan PostgreSQL analysis snapshot: %w", err)
-		}
-		row.key, err = newUnregTrackKey(path, track)
-		if err != nil {
-			return nil, fmt.Errorf("normalize PostgreSQL analysis snapshot: %w", err)
-		}
-		row.snapshot.Exists = true
-		row.snapshot.Meta = json.RawMessage(meta)
-		row.snapshot.Features = json.RawMessage(features)
-		row.snapshot.Predictions = json.RawMessage(predictions)
-		if harmonics != "" {
-			row.snapshot.Harmonics = json.RawMessage(harmonics)
-		}
-		result = append(result, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate PostgreSQL analysis snapshots: %w", err)
-	}
-	return result, nil
+	return NewPostgresCatalogStore(l.pg, "").LookupSnapshotsByKeys(ctx, requested, l.timeout)
 }
 
 func prepareAnalysisTasks(ctx context.Context, tasks []TaskPayload, lookup analysisSnapshotLookup) ([]TaskPayload, error) {
@@ -124,5 +77,5 @@ func (d *Dispatcher) prepareAnalysisTasks(ctx context.Context, tasks []TaskPaylo
 	if d.prepareAnalysisFn != nil {
 		return d.prepareAnalysisFn(ctx, tasks)
 	}
-	return prepareAnalysisTasks(ctx, tasks, databaseAnalysisSnapshotLookup{pg: d.pgDB, timeout: unregDBTimeout(d.GetConfig())})
+	return prepareAnalysisTasks(ctx, tasks, repoAnalysisSnapshotLookup{repo: d.catalog(), timeout: unregDBTimeout(d.GetConfig())})
 }

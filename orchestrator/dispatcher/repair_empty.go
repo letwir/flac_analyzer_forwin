@@ -10,29 +10,22 @@ import (
 // SelectEmptyJSONRepair selects exactly one existing track. Healthy records
 // produce an empty plan; missing/moved tracks fail rather than expanding scope.
 func (d *Dispatcher) SelectEmptyJSONRepair(ctx context.Context, tasks []TaskPayload, recordID int64) ([]TaskPayload, error) {
-	if d.pgDB == nil || recordID <= 0 {
-		return nil, errors.New("repair requires PostgreSQL and a positive record ID")
+	target, err := d.catalog().LookupRepairTarget(ctx, recordID)
+	if err != nil {
+		return nil, err
 	}
-	var path, hash string
-	var track int
-	var empty bool
-	if err := d.pgDB.QueryRowContext(ctx,
-		`SELECT filepath, track_number, audio_hash, features = '{}' FROM raw.library_flac WHERE id = $1`, recordID,
-	).Scan(&path, &track, &hash, &empty); err != nil {
-		return nil, fmt.Errorf("read repair record %d: %w", recordID, err)
-	}
-	if !empty {
+	if !target.IsEmpty {
 		return nil, nil
 	}
-	if hash == "" {
+	if target.AudioHash == "" {
 		return nil, errors.New("repair record has no audio hash")
 	}
 	var selected []TaskPayload
 	for _, task := range tasks {
 		// Exact path is also required by the guarded UPDATE below.
-		if task.FlacPath == path && task.TrackNumber == track {
+		if task.FlacPath == target.FilePath && task.TrackNumber == target.TrackNumber {
 			task.Force = true
-			task.RepairRecordID, task.RepairAudioHash = recordID, hash
+			task.RepairRecordID, task.RepairAudioHash = recordID, target.AudioHash
 			selected = append(selected, task)
 		}
 	}
@@ -53,19 +46,11 @@ WHERE id = $4 AND filepath = $5 AND track_number = $6
 // Repairs never use an UPSERT or the generic DLQ replay: either could overwrite
 // a now-healthy record or create a new row after the selected audio changed.
 func (d *Dispatcher) updateEmptyJSONRecord(ctx context.Context, payload IngestPayload, meta, features, predictions json.RawMessage) IngestResult {
-	task := payload.Task
-	if d.pgDB == nil || task.RepairAudioHash == "" || payload.TrackHash != task.RepairAudioHash {
-		return IngestResult{ErrorMessage: "repair requires the original audio hash and PostgreSQL connection"}
-	}
-	result, err := d.pgDB.ExecContext(ctx, repairEmptyJSONQuery,
-		string(meta), string(features), string(predictions), task.RepairRecordID,
-		task.FlacPath, task.TrackNumber, task.RepairAudioHash)
-	if err != nil {
-		return IngestResult{ErrorMessage: fmt.Sprintf("guarded repair failed: %v", err)}
-	}
-	count, err := result.RowsAffected()
-	if err != nil || count != 1 {
-		return IngestResult{ErrorMessage: "repair guard rejected update: record changed, disappeared, or is no longer empty"}
-	}
-	return IngestResult{Success: true}
+	return d.ingestRepo().RepairEmptyJSONRecord(ctx, RepairWriteRequest{
+		TrackHash:       payload.TrackHash,
+		Task:            payload.Task,
+		MetaJSON:        meta,
+		FeaturesJSON:    features,
+		PredictionsJSON: predictions,
+	})
 }

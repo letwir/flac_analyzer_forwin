@@ -1,16 +1,10 @@
 // Package dispatcher provides actors, worker pool coordination, and IO monad execution.
 // PureMorph: GatekeeperInput -> GatekeeperDecision
-// SideEffectFn: EvaluateGoNoGo (Observe System -> GatekeeperDecision)
 package dispatcher
 
 import (
 	"fmt"
-	"math"
-	"os"
-	"path/filepath"
 	"time"
-
-	"flac_analyzer/orchestrator/sysinfo"
 )
 
 // GatekeeperInput encapsulates all parameters required for pure pre-flight dispatch decisions.
@@ -55,15 +49,6 @@ type GatekeeperDecision struct {
 	IsGpuBlock          bool
 }
 
-// ramAdmission is the single-use RAM reservation produced by Gatekeeper and
-// consumed by the pipeline. It deliberately keeps observed available RAM and
-// the independent reservation budget separate.
-type ramAdmission struct {
-	storageMode StorageMode
-	ramBytes    uint64
-	token       uint64
-}
-
 func admissionKey(task TaskPayload) string {
 	return fmt.Sprintf("%s\x00%d", task.FlacPath, task.TrackNumber)
 }
@@ -74,38 +59,6 @@ func canReserveRamPure(reserved, request, totalPhys uint64, maxRamRatio float64)
 	}
 	budget := ramBudget(totalPhys, maxRamRatio)
 	return request <= budget && reserved <= budget-request
-}
-
-func (d *Dispatcher) reserveRamAdmission(task TaskPayload, admission ramAdmission, totalPhys uint64, maxRamRatio float64) (ramAdmission, bool) {
-	d.inFlightMutex.Lock()
-	defer d.inFlightMutex.Unlock()
-	if !canReserveRamPure(d.activeInFlightRamBytes, admission.ramBytes, totalPhys, maxRamRatio) {
-		return ramAdmission{}, false
-	}
-	key := admissionKey(task)
-	if _, exists := d.ramAdmissions[key]; exists {
-		return ramAdmission{}, false
-	}
-	d.ramAdmissionSequence++
-	admission.token = d.ramAdmissionSequence
-	d.activeInFlightRamBytes += admission.ramBytes
-	d.ramAdmissions[key] = admission
-	return admission, true
-}
-
-func (d *Dispatcher) releaseRamAdmission(task TaskPayload, admission ramAdmission) {
-	d.inFlightMutex.Lock()
-	defer d.inFlightMutex.Unlock()
-	stored, exists := d.ramAdmissions[admissionKey(task)]
-	if !exists || stored.token != admission.token {
-		return
-	}
-	if d.activeInFlightRamBytes >= stored.ramBytes {
-		d.activeInFlightRamBytes -= stored.ramBytes
-	} else {
-		d.activeInFlightRamBytes = 0
-	}
-	delete(d.ramAdmissions, admissionKey(task))
 }
 
 // EvaluateGoNoGoPure evaluates whether a task can be dispatched without side-effects (Pure Domain Morphism).
@@ -263,135 +216,4 @@ func EvaluateGoNoGoPure(in GatekeeperInput) GatekeeperDecision {
 		GpuUtilization:      in.GpuUtilization,
 		AvailVramBytes:      in.AvailVram,
 	}
-}
-
-// EvaluateGoNoGo queries live system memory, disk, and GPU status and delegates the preflight decision to EvaluateGoNoGoPure.
-// SideEffectFn: EvaluateGoNoGo (IO Monad)
-func (d *Dispatcher) EvaluateGoNoGo(workerID int, task TaskPayload) (bool, time.Duration) {
-	memInfo, err := sysinfo.GetMemoryInfo()
-	if err != nil || memInfo == nil {
-		d.LogWarn("[W-%d] [Gatekeeper: NOGO] memory observation unavailable", workerID)
-		return false, 20 * time.Second
-	}
-
-	currentCfg := d.GetConfig()
-	minAvailBytes := uint64(currentCfg.MinAvailRamGB * 1024 * 1024 * 1024)
-	minAvailDiskBytes := uint64(currentCfg.MinAvailDiskGB * 1024 * 1024 * 1024)
-	minAvailVramBytes := uint64(currentCfg.MinAvailVramGB * 1024 * 1024 * 1024)
-	estimatedVramBytes := uint64(currentCfg.EstimatedDemucsVramGB * 1024 * 1024 * 1024)
-	if estimatedVramBytes == 0 {
-		estimatedVramBytes = uint64(1.0 * 1024 * 1024 * 1024)
-	}
-
-	storageMode, effectiveTaskRam, estimatedDiskBytes := DetermineStorageModePure(
-		task,
-		memInfo.AvailPhys,
-		0,
-		minAvailBytes,
-		currentCfg.DiskModeRamThresholdRatio,
-		currentCfg.EnableDiskModeFallback,
-	)
-
-	retryDelay := time.Duration(currentCfg.GatekeeperRetryDelaySec) * time.Second
-	if retryDelay <= 0 {
-		retryDelay = 20 * time.Second
-	}
-
-	// Disk space check: inspect queue_dir, temp dir, and source file dir
-	var availDisk uint64 = math.MaxUint64
-	if minAvailDiskBytes > 0 || storageMode == StorageModeDisk {
-		checkPaths := []string{currentCfg.QueueDir, os.TempDir()}
-		if task.FlacPath != "" {
-			checkPaths = append(checkPaths, filepath.Dir(task.FlacPath))
-		}
-		for _, p := range checkPaths {
-			if p == "" {
-				continue
-			}
-			if dInfo, dErr := sysinfo.GetDiskFreeSpace(p); dErr == nil && dInfo != nil {
-				if dInfo.FreeBytesAvailable < availDisk {
-					availDisk = dInfo.FreeBytesAvailable
-				}
-			}
-		}
-	}
-
-	// GPU metrics lookup
-	gpuMetrics := sysinfo.GetLatestGpuMetrics()
-	var gpuUtil float64 = 0.0
-	var availVram uint64
-	dedicatedVramKnown := false
-	dedicatedVramStatus := "metrics unavailable"
-	if gpuMetrics != nil {
-		gpuUtil = gpuMetrics.UtilizationPercent
-		availVram = gpuMetrics.AvailableVramBytes
-		dedicatedVramKnown = gpuMetrics.IsDedicatedAvailable()
-		dedicatedVramStatus = gpuMetrics.StatusDetail
-	}
-
-	input := GatekeeperInput{
-		StorageMode:         storageMode,
-		EstimatedTaskDisk:   estimatedDiskBytes,
-		AvailPhys:           memInfo.AvailPhys,
-		InFlightRam:         0,
-		EstimatedTaskRam:    effectiveTaskRam,
-		MinAvailRam:         minAvailBytes,
-		MemoryLoad:          memInfo.MemoryLoad,
-		AvailDisk:           availDisk,
-		MinAvailDisk:        minAvailDiskBytes,
-		GpuUtilization:      gpuUtil,
-		AvailVram:           availVram,
-		MinAvailVram:        minAvailVramBytes,
-		EstimatedTaskVram:   estimatedVramBytes,
-		GPURequired:         estimatedVramBytes > 0,
-		DedicatedVramKnown:  dedicatedVramKnown,
-		DedicatedVramStatus: dedicatedVramStatus,
-		MaxGpuUtilization:   currentCfg.MaxGpuUtilizationRatio,
-		EnableGpuThrottle:   currentCfg.EnableGpuThrottle,
-		RetryDelay:          retryDelay,
-	}
-
-	d.inFlightMutex.Lock()
-	decision := EvaluateGoNoGoPure(input)
-	if !decision.IsGo {
-		d.inFlightMutex.Unlock()
-		if decision.IsGpuBlock && d.statsTracker != nil {
-			d.statsTracker.RecordGpuWait(decision.WaitDuration)
-		}
-		d.LogWarn("[W-%d] [Gatekeeper: NOGO] %s. Delaying dispatch for %v...", workerID, decision.Reason, decision.WaitDuration)
-		return false, decision.WaitDuration
-	}
-
-	// Admission and reservation are one critical section. Available physical
-	// memory is already an observed value, so only the independent total-RAM
-	// budget includes existing reservations.
-	admission := ramAdmission{storageMode: storageMode, ramBytes: effectiveTaskRam}
-	if !canReserveRamPure(d.activeInFlightRamBytes, admission.ramBytes, memInfo.TotalPhys, currentCfg.MaxRamRatio) {
-		d.inFlightMutex.Unlock()
-		d.LogWarn("[W-%d] [Gatekeeper: NOGO] RAM reservation budget exhausted", workerID)
-		return false, retryDelay
-	}
-	key := admissionKey(task)
-	if _, exists := d.ramAdmissions[key]; exists {
-		d.inFlightMutex.Unlock()
-		return false, retryDelay
-	}
-	d.ramAdmissionSequence++
-	admission.token = d.ramAdmissionSequence
-	d.activeInFlightRamBytes += admission.ramBytes
-	d.ramAdmissions[key] = admission
-	reservedAfter := d.activeInFlightRamBytes
-	d.inFlightMutex.Unlock()
-
-	if storageMode == StorageModeDisk {
-		d.LogInfo("[W-%d] [Gatekeeper: GO] Dispatch Approved [Disk Mode Fallback] (Task RAM Clamped: %d MB, Disk Needed: %.2f GB, Effective Avail RAM: %d MB [Avail: %d MB, InFlight: %d MB], GPU Util: %.1f%%, Avail Disk: %.2f GB)",
-			workerID, decision.EstimatedRamBytes/1024/1024, float64(estimatedDiskBytes)/(1024*1024*1024), decision.EffectiveAvailBytes/1024/1024, memInfo.AvailPhys/1024/1024, reservedAfter/1024/1024, gpuUtil, float64(availDisk)/(1024*1024*1024))
-	} else if minAvailDiskBytes > 0 {
-		d.LogInfo("[W-%d] [Gatekeeper: GO] Dispatch Approved [SHM Mode] (Task RAM: %d MB, Effective Avail RAM: %d MB [Avail: %d MB, InFlight: %d MB], GPU Util: %.1f%%, Min Avail Disk: %.2f GB)",
-			workerID, decision.EstimatedRamBytes/1024/1024, decision.EffectiveAvailBytes/1024/1024, memInfo.AvailPhys/1024/1024, reservedAfter/1024/1024, gpuUtil, float64(availDisk)/(1024*1024*1024))
-	} else {
-		d.LogInfo("[W-%d] [Gatekeeper: GO] Dispatch Approved [SHM Mode] (Task RAM: %d MB, Effective Avail RAM: %d MB [Avail: %d MB, InFlight: %d MB], GPU Util: %.1f%%)",
-			workerID, decision.EstimatedRamBytes/1024/1024, decision.EffectiveAvailBytes/1024/1024, memInfo.AvailPhys/1024/1024, reservedAfter/1024/1024, gpuUtil)
-	}
-	return true, 0
 }

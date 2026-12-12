@@ -353,7 +353,7 @@
 - [x] **G3B 【Arch】`SystemObserver` / `Clock` / `GpuMonitor` インスタンス化 & `TelemetrySink` (`TaskOutcome` enum 統一) & `GetAvailableMemory()` 重複除去** (`sysinfo/monitor.go`, `metrics/telemetry.go`, `durable_queue.go` の `"failed"`→`"error"` ラベルずれ解消, `shm_windows.go` の `MemoryStatusEx` 重複撤去)
 
 ### Go Phase 4 — Admission 単一化・永続層ポート分離
-- [ ] **G4 【Arch】`AdmissionController` 単一化（レガシー `ramAdmissions` / `EvaluateGoNoGo` 削除）、`state.ReadStore`/`QueueStore` 分離、`CatalogRepository` & `IngestStore` 抽出**
+- [x] **G4 【Arch】`AdmissionController` 単一化（レガシー `ramAdmissions` / `EvaluateGoNoGo` 削除）、`state.ReadStore`/`QueueStore` 分離、`CatalogRepository` & `IngestStore` 抽出** (`gatekeeper.go` 純粋化、`task_state.file_size_bytes` インデックス化、`catalog_repository.go` へ PG/DLQ SQL 集約)
 
 ### Go Phase 5 — IPC ジェネリック化 & `Dispatcher` スリム化
 - [ ] **G5 【Arch】`ProcessPool[C]` 統合、`ScriptRunner`/`CueExpander` 抽出（ダミー `&Dispatcher{}` 撤去）、`executeDemucsStage` 分割、`TrackFeatureBundle` 型導入**

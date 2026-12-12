@@ -60,6 +60,17 @@ type priorityPayload struct {
 	FileTrackCount int   `json:"fileTrackCount,omitempty"`
 }
 
+func extractFileSizeBytes(payloadJSON string) int64 {
+	if payloadJSON == "" {
+		return 0
+	}
+	var payload priorityPayload
+	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || payload.FileSize <= 0 {
+		return 0
+	}
+	return payload.FileSize
+}
+
 func estimatePriorityScore(payloadJSON string) float64 {
 	if payloadJSON == "" {
 		return 0
@@ -264,6 +275,7 @@ func (db *DB) createTables() error {
 		status TEXT NOT NULL,
 		error_message TEXT,
 		payload_json TEXT,
+		file_size_bytes INTEGER NOT NULL DEFAULT 0,
 		priority_score REAL NOT NULL DEFAULT 0,
 		park_generation INTEGER NOT NULL DEFAULT 0,
 		next_evaluation_at DATETIME,
@@ -287,6 +299,7 @@ func (db *DB) migrateTables() error {
 	}
 	hasTrackNumber := false
 	hasPayloadJSON := false
+	hasFileSizeBytes := false
 	hasPriorityScore := false
 	hasParkGeneration := false
 	hasNextEvaluationAt := false
@@ -303,6 +316,9 @@ func (db *DB) migrateTables() error {
 			}
 			if name == "payload_json" {
 				hasPayloadJSON = true
+			}
+			if name == "file_size_bytes" {
+				hasFileSizeBytes = true
 			}
 			if name == "priority_score" {
 				hasPriorityScore = true
@@ -352,6 +368,11 @@ func (db *DB) migrateTables() error {
 			return fmt.Errorf("failed to add task_state.payload_json: %w", err)
 		}
 	}
+	if hasTrackNumber && !hasFileSizeBytes {
+		if _, err := db.conn.Exec(`ALTER TABLE task_state ADD COLUMN file_size_bytes INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("failed to add task_state.file_size_bytes: %w", err)
+		}
+	}
 	if hasTrackNumber && !hasPriorityScore {
 		if _, err := db.conn.Exec(`ALTER TABLE task_state ADD COLUMN priority_score REAL NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("failed to add task_state.priority_score: %w", err)
@@ -378,11 +399,50 @@ func (db *DB) migrateTables() error {
 	if err := db.backfillPriorityScores(); err != nil {
 		return err
 	}
+	if err := db.backfillFileSizeBytes(); err != nil {
+		return err
+	}
 	if _, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_task_state_pending_priority ON task_state(status, priority_score, updated_at)`); err != nil {
 		return fmt.Errorf("failed to create pending priority index: %w", err)
 	}
+	if _, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_task_state_pending_size ON task_state(status, file_size_bytes)`); err != nil {
+		return fmt.Errorf("failed to create pending size index: %w", err)
+	}
 	if _, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_task_state_pending_fifo ON task_state(status)`); err != nil {
 		return fmt.Errorf("failed to create pending FIFO index: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) backfillFileSizeBytes() error {
+	rows, err := db.conn.Query(`SELECT file_path, track_number, payload_json FROM task_state WHERE file_size_bytes = 0 AND payload_json IS NOT NULL AND payload_json <> ''`)
+	if err != nil {
+		return fmt.Errorf("failed to read task payloads for file_size_bytes backfill: %w", err)
+	}
+	defer rows.Close()
+	type sizeRow struct {
+		filePath    string
+		trackNumber int
+		sizeBytes   int64
+	}
+	var updates []sizeRow
+	for rows.Next() {
+		var filePath, payload string
+		var trackNumber int
+		if err := rows.Scan(&filePath, &trackNumber, &payload); err != nil {
+			return fmt.Errorf("failed to scan task payload for file_size_bytes backfill: %w", err)
+		}
+		if sizeBytes := extractFileSizeBytes(payload); sizeBytes > 0 {
+			updates = append(updates, sizeRow{filePath: filePath, trackNumber: trackNumber, sizeBytes: sizeBytes})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("failed to iterate task payloads for file_size_bytes backfill: %w", err)
+	}
+	for _, update := range updates {
+		if _, err := db.conn.Exec(`UPDATE task_state SET file_size_bytes = ? WHERE file_path = ? AND track_number = ? AND file_size_bytes = 0`, update.sizeBytes, update.filePath, update.trackNumber); err != nil {
+			return fmt.Errorf("failed to backfill file_size_bytes for %s track %d: %w", update.filePath, update.trackNumber, err)
+		}
 	}
 	return nil
 }
@@ -576,10 +636,11 @@ func (db *DB) execCheckOrInsertBatch(tasks []CheckOrInsertTask) ([]bool, error) 
 					UPDATE task_state
 					SET status = ?, error_message = NULL,
 						payload_json = CASE WHEN ? <> '' THEN ? ELSE payload_json END,
+						file_size_bytes = CASE WHEN ? <> '' THEN ? ELSE file_size_bytes END,
 						priority_score = CASE WHEN ? <> '' THEN ? ELSE priority_score END,
 						updated_at = CURRENT_TIMESTAMP
 					WHERE file_path = ? AND track_number = ?
-				`, StatusPending, task.PayloadJSON, task.PayloadJSON, task.PayloadJSON, estimatePriorityScore(task.PayloadJSON), task.FilePath, task.TrackNumber)
+				`, StatusPending, task.PayloadJSON, task.PayloadJSON, task.PayloadJSON, extractFileSizeBytes(task.PayloadJSON), task.PayloadJSON, estimatePriorityScore(task.PayloadJSON), task.FilePath, task.TrackNumber)
 				if err != nil {
 					return nil, err
 				}
@@ -592,7 +653,7 @@ func (db *DB) execCheckOrInsertBatch(tasks []CheckOrInsertTask) ([]bool, error) 
 			}
 		}
 
-		_, err = tx.Exec(`INSERT INTO task_state (file_path, track_number, status, payload_json, priority_score) VALUES (?, ?, ?, ?, ?)`, task.FilePath, task.TrackNumber, StatusPending, task.PayloadJSON, estimatePriorityScore(task.PayloadJSON))
+		_, err = tx.Exec(`INSERT INTO task_state (file_path, track_number, status, payload_json, file_size_bytes, priority_score) VALUES (?, ?, ?, ?, ?, ?)`, task.FilePath, task.TrackNumber, StatusPending, task.PayloadJSON, extractFileSizeBytes(task.PayloadJSON), estimatePriorityScore(task.PayloadJSON))
 		if err != nil {
 			return nil, err
 		}
@@ -638,9 +699,7 @@ func (db *DB) execClaimPending(limit int, order PendingTaskOrder) ([]QueuedTask,
 	orderByClause := "ORDER BY rowid ASC"
 	if order == PendingTaskOrderSizeAscending || order == PendingTaskOrderSizeAging {
 		orderByClause = `ORDER BY CASE
-			WHEN json_valid(COALESCE(payload_json, ''))
-				AND CAST(json_extract(payload_json, '$.fileSize') AS INTEGER) > 0
-			THEN CAST(json_extract(payload_json, '$.fileSize') AS INTEGER)
+			WHEN file_size_bytes > 0 THEN file_size_bytes
 			ELSE 9223372036854775807
 		END ASC, rowid ASC`
 	}
@@ -821,8 +880,8 @@ func (db *DB) execClaimSingleTask(filePath string, trackNumber int, payloadJSON 
 	var status string
 	err = tx.QueryRow(`SELECT status FROM task_state WHERE file_path = ? AND track_number = ?`, filePath, trackNumber).Scan(&status)
 	if err == sql.ErrNoRows {
-		_, err = tx.Exec(`INSERT INTO task_state (file_path, track_number, status, error_message, payload_json, priority_score, updated_at)
-			VALUES (?, ?, ?, NULL, ?, ?, CURRENT_TIMESTAMP)`, filePath, trackNumber, StatusQueued, payloadJSON, estimatePriorityScore(payloadJSON))
+		_, err = tx.Exec(`INSERT INTO task_state (file_path, track_number, status, error_message, payload_json, file_size_bytes, priority_score, updated_at)
+			VALUES (?, ?, ?, NULL, ?, ?, ?, CURRENT_TIMESTAMP)`, filePath, trackNumber, StatusQueued, payloadJSON, extractFileSizeBytes(payloadJSON), estimatePriorityScore(payloadJSON))
 		if err != nil {
 			return false, fmt.Errorf("insert single-task claim: %w", err)
 		}
@@ -837,8 +896,8 @@ func (db *DB) execClaimSingleTask(filePath string, trackNumber int, payloadJSON 
 	if status == string(StatusCompleted) && !force && !requeueCompleted {
 		return false, nil
 	}
-	res, err := tx.Exec(`UPDATE task_state SET status = ?, error_message = NULL, payload_json = ?, priority_score = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE file_path = ? AND track_number = ? AND status = ?`, StatusQueued, payloadJSON, estimatePriorityScore(payloadJSON), filePath, trackNumber, status)
+	res, err := tx.Exec(`UPDATE task_state SET status = ?, error_message = NULL, payload_json = ?, file_size_bytes = ?, priority_score = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE file_path = ? AND track_number = ? AND status = ?`, StatusQueued, payloadJSON, extractFileSizeBytes(payloadJSON), estimatePriorityScore(payloadJSON), filePath, trackNumber, status)
 	if err != nil {
 		return false, fmt.Errorf("update single-task claim: %w", err)
 	}

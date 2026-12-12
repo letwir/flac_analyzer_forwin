@@ -29,10 +29,7 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 	taskSuccess := false
 	var arenaSet *WorkerArenaSet
 	var trackHash string
-	centralLease, centrallyAdmitted := d.takeTaskAdmission(task)
-	d.inFlightMutex.Lock()
-	admission, admitted := d.ramAdmissions[admissionKey(task)]
-	d.inFlightMutex.Unlock()
+	centralLease, admitted := d.takeTaskAdmission(task)
 	defer func() {
 		if d.statsTracker != nil {
 			d.statsTracker.RecordTaskCompletion(task.FlacPath, time.Since(taskStartTime), taskSuccess)
@@ -44,9 +41,6 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 			return cleanupTaskResources(trackHash, &arenaSet)
 		}, func() {
 			if admitted {
-				d.releaseRamAdmission(task, admission)
-			}
-			if centrallyAdmitted {
 				d.releaseTaskAdmission(task, centralLease)
 			}
 		})
@@ -67,10 +61,13 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 		return
 	}
 	if !admitted {
-		d.failTask(task, "missing Gatekeeper RAM admission")
+		d.failTask(task, "missing AdmissionController lease")
 		return
 	}
-	storageMode := admission.storageMode
+	storageMode := centralLease.StorageMode
+	if storageMode == "" {
+		storageMode = StorageModeSHM
+	}
 
 	d.LogInfo("[W-%d] [IO Monad] Starting processing (%s mode): %s (Track %d)", id, storageMode, task.FlacPath, task.TrackNumber)
 	d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusRunning, "")

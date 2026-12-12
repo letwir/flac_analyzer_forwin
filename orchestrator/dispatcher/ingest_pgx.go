@@ -5,7 +5,6 @@ package dispatcher
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -13,8 +12,6 @@ import (
 
 	"flac_analyzer/orchestrator/metrics"
 	"flac_analyzer/orchestrator/state"
-
-	_ "modernc.org/sqlite"
 )
 
 // IngestPayload は各ワーカーから収集された特徴量・推論結果のインメモリ統合データですわ！
@@ -347,90 +344,34 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 		return IngestResult{Conflict: task.AnalysisRowID > 0, ErrorMessage: fmt.Sprintf("ingest refused: %v", err)}
 	}
 
-	var harmonicsParam interface{}
-	if len(payload.HarmonicsJSON) > 0 && string(payload.HarmonicsJSON) != "null" {
-		harmonicsParam = string(payload.HarmonicsJSON)
-	}
+	store := d.ingestRepo()
 
-	// 1. PostgreSQL への直接 UPSERT を試行 (タイムアウト付き context で厳格保護)
-	if d.pgDB != nil {
-		tQueryStart := time.Now()
-		query := `
-			INSERT INTO raw.library_flac (
-				audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, harmonics, analyzed_at
-			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, CURRENT_TIMESTAMP
-			)
-			ON CONFLICT (audio_hash) DO NOTHING;
-		`
-		if task.AnalysisRowID > 0 {
-			query = `
-				UPDATE raw.library_flac SET
-					audio_hash=CASE WHEN $11='full' THEN $16 ELSE audio_hash END,
-					filepath=$1, filename=$2, track_number=$3, album_artist=$4, album=$5, artist=$6, title=$7,
-					meta=meta || $8::jsonb,
-					features=CASE $11
-						WHEN 'mix_only' THEN features || $9::jsonb
-						WHEN 'stems_only' THEN jsonb_set(features, '{demucs}', COALESCE($9::jsonb->'demucs', '{}'::jsonb), true)
-						ELSE $9::jsonb END,
-					predictions=CASE WHEN $11='stems_only' THEN predictions ELSE $10::jsonb END,
-					harmonics=COALESCE($15::jsonb, harmonics),
-					analyzed_at=CURRENT_TIMESTAMP
-				WHERE id=$12 AND xmin::text::bigint=$13 AND audio_hash=$14`
-			result, execErr := d.pgDB.ExecContext(ctx, query,
-				task.FlacPath, filename, task.TrackNumber, task.AlbumArtist, task.Album, task.Artist, task.Title,
-				string(metaJSON), string(featuresJSON), string(predictionsJSON), string(task.AnalysisDecision),
-				task.AnalysisRowID, task.AnalysisRowVersion, task.AnalysisAudioHash, harmonicsParam, payload.TrackHash,
-			)
-			if execErr == nil {
-				rows, rowsErr := result.RowsAffected()
-				if rowsErr != nil {
-					execErr = rowsErr
-				} else if rows != 1 {
-					return IngestResult{Conflict: true, ErrorMessage: "analysis row changed after preflight"}
-				}
+	// 1. PostgreSQL への直接 UPSERT / guarded UPDATE を試行 (タイムアウト付き context で厳格保護)
+	if store.HasPrimaryStore() {
+		outcome := store.UpsertTrack(ctx, IngestWriteRequest{
+			TrackHash:       payload.TrackHash,
+			Task:            task,
+			Filename:        filename,
+			MetaJSON:        metaJSON,
+			FeaturesJSON:    featuresJSON,
+			PredictionsJSON: predictionsJSON,
+			HarmonicsJSON:   payload.HarmonicsJSON,
+		})
+		if outcome.Conflict {
+			return IngestResult{Conflict: true, ErrorMessage: outcome.Reason}
+		}
+		if outcome.Applied {
+			if task.AnalysisRowID == 0 {
+				d.LogInfo("[DirectIngest] PostgreSQL direct UPSERT succeeded (Hash: %s, Time: %v)", payload.TrackHash, outcome.Duration)
 			}
-			if execErr == nil {
-				dur := time.Since(tQueryStart)
-				return IngestResult{Success: true, DBDuration: dur}
+			return IngestResult{Success: true, DBDuration: outcome.Duration}
+		}
+		if outcome.Err != nil {
+			if task.AnalysisRowID > 0 {
+				d.LogWarn("[DirectIngest] PostgreSQL guarded UPDATE error/timeout (%v): %v", ctx.Err(), outcome.Err)
+			} else {
+				d.LogWarn("[DirectIngest] PostgreSQL UPSERT error/timeout (%v): %v. Falling back to local DLQ (send_failed.db)...", ctx.Err(), outcome.Err)
 			}
-			d.LogWarn("[DirectIngest] PostgreSQL guarded UPDATE error/timeout (%v): %v", ctx.Err(), execErr)
-		} else {
-			result, execErr := d.pgDB.ExecContext(
-				ctx,
-				query,
-				payload.TrackHash,
-				task.FlacPath,
-				filename,
-				task.TrackNumber,
-				task.AlbumArtist,
-				task.Album,
-				task.Artist,
-				task.Title,
-				string(metaJSON),
-				string(featuresJSON),
-				string(predictionsJSON),
-				harmonicsParam,
-			)
-
-			if execErr == nil {
-				rows, rowsErr := result.RowsAffected()
-				if rowsErr != nil {
-					execErr = rowsErr
-				} else if rows != 1 {
-					return IngestResult{Conflict: true, ErrorMessage: "analysis row appeared after preflight"}
-				}
-			}
-			if execErr == nil {
-				dur := time.Since(tQueryStart)
-				d.LogInfo("[DirectIngest] PostgreSQL direct UPSERT succeeded (Hash: %s, Time: %v)", payload.TrackHash, dur)
-				return IngestResult{
-					Success:    true,
-					DBDuration: dur,
-				}
-			}
-
-			d.LogWarn("[DirectIngest] PostgreSQL UPSERT error/timeout (%v): %v. Falling back to local DLQ (send_failed.db)...", ctx.Err(), execErr)
 		}
 	}
 
@@ -453,70 +394,13 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 
 // saveToSQLiteDLQ は PostgreSQL 接続不能時にローカル SQLite へ解析結果を退避する不変保護射ですわ。
 func (d *Dispatcher) saveToSQLiteDLQ(trackHash string, task TaskPayload, filename string, meta, features, predictions, harmonics []byte) error {
-	parentDir := findProjectRoot()
-	dlqPath := filepath.Join(parentDir, "send_failed.db")
-
-	dlqDB, err := sql.Open("sqlite", dlqPath+"?_journal_mode=WAL&_busy_timeout=5000")
-	if err != nil {
-		return fmt.Errorf("failed to open DLQ sqlite: %w", err)
-	}
-	defer dlqDB.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	schema := `
-		CREATE TABLE IF NOT EXISTS failed_payloads (
-			audio_hash TEXT PRIMARY KEY,
-			filepath TEXT,
-			filename TEXT,
-			track_number INTEGER,
-			album_artist TEXT,
-			album TEXT,
-			artist TEXT,
-			title TEXT,
-			meta JSON,
-			features JSON,
-			predictions JSON,
-			harmonics JSON,
-			failed_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-	`
-	if _, err := dlqDB.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("failed to create DLQ schema: %w", err)
-	}
-	// 既存 DLQ DB に対する後方互換マイグレーション（列が既にあれば無視）
-	_, _ = dlqDB.ExecContext(ctx, `ALTER TABLE failed_payloads ADD COLUMN harmonics JSON;`)
-
-	var harmonicsVal interface{}
-	if len(harmonics) > 0 && string(harmonics) != "null" {
-		harmonicsVal = string(harmonics)
-	}
-
-	insertSQL := `
-		INSERT OR REPLACE INTO failed_payloads (
-			audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, harmonics
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-	`
-	_, err = dlqDB.ExecContext(
-		ctx,
-		insertSQL,
-		trackHash,
-		task.FlacPath,
-		filename,
-		task.TrackNumber,
-		task.AlbumArtist,
-		task.Album,
-		task.Artist,
-		task.Title,
-		string(meta),
-		string(features),
-		string(predictions),
-		harmonicsVal,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to insert payload into DLQ: %w", err)
-	}
-
-	return nil
+	return d.ingestRepo().SaveToDLQ(DLQRecord{
+		TrackHash:   trackHash,
+		Task:        task,
+		Filename:    filename,
+		Meta:        meta,
+		Features:    features,
+		Predictions: predictions,
+		Harmonics:   harmonics,
+	})
 }

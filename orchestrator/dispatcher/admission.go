@@ -123,17 +123,21 @@ func (d *Dispatcher) evaluateMemoryPressure(load uint32, diskFallback bool) Memo
 	d.pressureMu.Unlock()
 	if decision.Entered {
 		d.LogWarn("[Admission] memory pressure generation %d entered at %d%%; shrinking idle SHM cache and preferring DiskMmap", decision.Generation, load)
-		if d.arenaPool != nil {
-			d.allocMutex.Lock()
-			if atomic.LoadInt32(&d.activeTaskCount) == 0 {
-				d.arenaPool.Close()
-			}
-			d.allocMutex.Unlock()
-		}
 	} else if decision.Recovered {
 		d.LogInfo("[Admission] memory pressure generation %d recovered at %d%%", decision.Generation, load)
 	}
 	return decision
+}
+
+func (d *Dispatcher) shrinkIdleArenaPoolIfUnused() {
+	if d.arenaPool == nil {
+		return
+	}
+	d.allocMutex.Lock()
+	if atomic.LoadInt32(&d.activeTaskCount) == 0 {
+		d.arenaPool.Close()
+	}
+	d.allocMutex.Unlock()
 }
 
 // AdmissionController owns all resource reservations for a dispatch domain.
@@ -387,6 +391,9 @@ func (d *Dispatcher) admissionPlanForTask(task TaskPayload) (taskAdmissionPlan, 
 	)
 	budget := ramBudget(memInfo.TotalPhys, cfg.MaxRamRatio)
 	pressure := d.evaluateMemoryPressure(memInfo.MemoryLoad, cfg.EnableDiskModeFallback)
+	if pressure.Entered {
+		d.shrinkIdleArenaPoolIfUnused()
+	}
 	if pressure.ForceDisk {
 		storageMode = StorageModeDisk
 		taskRAM, diskBytes = estimate.DiskModeRamBytes, estimate.DiskBytes
@@ -543,14 +550,6 @@ func (d *Dispatcher) reserveTaskAdmission(task TaskPayload) (AdmissionLease, err
 		return AdmissionLease{}, err
 	}
 	lease.StorageMode = planned.storageMode
-	ramLease, ok := d.reserveRamAdmission(task, ramAdmission{
-		storageMode: planned.storageMode,
-		ramBytes:    planned.request.HostRAMBytes,
-	}, planned.totalPhys, planned.maxRamRatio)
-	if !ok {
-		controller.Release(lease)
-		return AdmissionLease{}, ErrAdmissionUnavailable
-	}
 
 	d.admissionMu.Lock()
 	defer d.admissionMu.Unlock()
@@ -559,7 +558,6 @@ func (d *Dispatcher) reserveTaskAdmission(task TaskPayload) (AdmissionLease, err
 	}
 	key := admissionKey(task)
 	if _, exists := d.taskLeases[key]; exists {
-		d.releaseRamAdmission(task, ramLease)
 		controller.Release(lease)
 		return AdmissionLease{}, fmt.Errorf("task already has an admission lease")
 	}
@@ -593,6 +591,9 @@ func (d *Dispatcher) recheckTaskAdmissionBeforeDispatch(task TaskPayload, lease 
 		availDisk = math.MaxUint64
 	}
 	pressure := d.evaluateMemoryPressure(memInfo.MemoryLoad, cfg.EnableDiskModeFallback)
+	if pressure.Entered {
+		d.shrinkIdleArenaPoolIfUnused()
+	}
 	decision := EvaluateGoNoGoPure(GatekeeperInput{
 		StorageMode:         lease.StorageMode,
 		EstimatedTaskDisk:   lease.DiskTempBytes,
