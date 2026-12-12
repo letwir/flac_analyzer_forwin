@@ -10,8 +10,7 @@ import os
 import re
 import sys
 import threading
-import tomllib
-from typing import Any
+from typing import Any, Callable
 
 # Windows環境で .venv 内の nvidia ディレクトリ (nvidia-cublas-cu12, nvidia-cudnn-cu12等) の bin を動的追加
 if sys.platform == "win32":
@@ -38,17 +37,28 @@ from constants import CLASS_ALIAS, DEFAULT_CLASS_MAP
 # ONNX Runtime のグローバル警告ログをミュート (ScatterND等の警告抑制)
 os.environ["ORT_LOGGING_LEVEL"] = "3"
 
-# Load global config
-CONFIG = {}
-config_path = os.path.join(os.path.dirname(__file__), "config.toml")
-try:
-    with open(config_path, "rb") as f:
-        CONFIG = tomllib.load(f)
-except Exception as e:
-    logging.warning(f"models.py にて config.toml のロードに失敗いたしましたわ: {e}")
+# Lazy config loader (zero disk I/O at module import time)
+_CONFIG_CACHE: dict[str, Any] | None = None
 
-def _get_onnx_opt_level():
-    opt_str = CONFIG.get("models", {}).get("graph_optimization_level", "basic").lower()
+
+def get_models_config(override: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return the [models] section from config.toml lazily, or use an explicit override dict."""
+    if override is not None:
+        return override.get("models", override) if isinstance(override, dict) else {}
+    global _CONFIG_CACHE
+    if _CONFIG_CACHE is None:
+        try:
+            from infra.config import load_config_toml
+            _CONFIG_CACHE = load_config_toml()
+        except Exception as e:
+            logging.warning(f"models.py にて config.toml のロードに失敗いたしましたわ: {e}")
+            _CONFIG_CACHE = {}
+    section = _CONFIG_CACHE.get("models", {})
+    return section if isinstance(section, dict) else {}
+
+
+def _get_onnx_opt_level(model_cfg: dict[str, Any] | None = None):
+    opt_str = str(get_models_config(model_cfg).get("graph_optimization_level", "basic")).lower()
     if opt_str in ("all", "extended"):
         return ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     elif opt_str in ("basic", "standard"):
@@ -74,13 +84,14 @@ def _get_provider_configs(providers_list):
     return configured_providers
 
 def _custom_make_session(onnx_path, providers):
+    model_cfg = get_models_config()
     sess_opts = ort.SessionOptions()
     sess_opts.log_severity_level = 3
-    sess_opts.intra_op_num_threads = CONFIG.get("models", {}).get("intra_op_num_threads", 1)
-    sess_opts.inter_op_num_threads = CONFIG.get("models", {}).get("inter_op_num_threads", 1)
+    sess_opts.intra_op_num_threads = model_cfg.get("intra_op_num_threads", 1)
+    sess_opts.inter_op_num_threads = model_cfg.get("inter_op_num_threads", 1)
     sess_opts.enable_cpu_mem_arena = False
     sess_opts.enable_mem_pattern = True
-    sess_opts.graph_optimization_level = _get_onnx_opt_level()
+    sess_opts.graph_optimization_level = _get_onnx_opt_level(model_cfg)
     configured_providers = _get_provider_configs(list(providers))
     return ort.InferenceSession(str(onnx_path), sess_options=sess_opts, providers=configured_providers)
 
@@ -176,13 +187,14 @@ def init_global_onnx_sessions(
     logging.info(f"ONNX使用可能演算器: {available}")
     logging.info(f"直列実行用ロード     : {providers}")
 
+    model_cfg = get_models_config()
     opts = ort.SessionOptions()
     opts.log_severity_level = 3
-    opts.intra_op_num_threads = CONFIG.get("models", {}).get("intra_op_num_threads", 1)  # セグフォ防止
-    opts.inter_op_num_threads = CONFIG.get("models", {}).get("inter_op_num_threads", 1)
+    opts.intra_op_num_threads = model_cfg.get("intra_op_num_threads", 1)  # セグフォ防止
+    opts.inter_op_num_threads = model_cfg.get("inter_op_num_threads", 1)
     opts.enable_cpu_mem_arena = False  # OOM防止
     opts.enable_mem_pattern = True
-    opts.graph_optimization_level = _get_onnx_opt_level()
+    opts.graph_optimization_level = _get_onnx_opt_level(model_cfg)
 
     configured_providers = _get_provider_configs(providers)
 
@@ -208,15 +220,21 @@ def init_global_onnx_sessions(
     logging.info(f"ONNXセッション直列化ロード完了！ (分類器数: {len(classifiers)})")
 
 
-def extract_mel_patches(audio: np.ndarray, sr: int, n_patches: int = 64) -> np.ndarray:
+def extract_mel_patches(
+    audio: np.ndarray,
+    sr: int,
+    n_patches: int = 64,
+    model_cfg: dict[str, Any] | None = None,
+) -> np.ndarray:
     """[Delegation] Essentia EffNet Mel パッチ計測器 (analyzer.essentia_dsp へ委譲)"""
     from analyzer.essentia_dsp import extract_mel_patches as _emp
-    resample_sr = CONFIG.get("models", {}).get("resample_sr", 16000)
-    n_fft = CONFIG.get("models", {}).get("n_fft", 512)
-    hop_length = CONFIG.get("models", {}).get("hop_length", 256)
-    n_mels = CONFIG.get("models", {}).get("n_mels", 96)
-    patch_size = CONFIG.get("models", {}).get("patch_size", 128)
-    patch_hop = CONFIG.get("models", {}).get("patch_hop", 62)
+    cfg = get_models_config(model_cfg)
+    resample_sr = cfg.get("resample_sr", 16000)
+    n_fft = cfg.get("n_fft", 512)
+    hop_length = cfg.get("hop_length", 256)
+    n_mels = cfg.get("n_mels", 96)
+    patch_size = cfg.get("patch_size", 128)
+    patch_hop = cfg.get("patch_hop", 62)
     return _emp(
         audio=audio,
         sr=sr,
@@ -352,9 +370,12 @@ class HTDemucsSeparator:
         else:
             raise ValueError(f"モデル {model_name} は単一ONNX推論に対応していませんわ。")
 
-    def separate(self, y: np.ndarray, sr: int) -> Any:
-        from analyzer.core import AudioContext, StemContext
-        from analyzer.stereo_spatial import extract_stereo_features
+    def separate(
+        self,
+        y: np.ndarray,
+        sr: int,
+        stereo_extractor: Callable[[np.ndarray, int], dict[str, Any]] | None | bool = None,
+    ) -> Any:
         import demucs_onnx.inference as inf
 
         try:
@@ -366,17 +387,6 @@ class HTDemucsSeparator:
                 audio_in = soxr.resample(audio_in.T, float(sr), 44100.0).T
 
             audio_in = np.ascontiguousarray(audio_in, dtype=np.float32)
-
-            # モノラル化直前の波形から音場・M/S特徴量を算出 (SHM増加 0 / VRAM 0)
-            # 元音源がモノラルの場合は 1D 配列を渡して is_stereo=False を正確に記録する
-            stereo_src = audio_in if source_is_stereo else audio_in[0]
-            stereo_map: dict[str, dict[str, Any]] = {
-                "mix": extract_stereo_features(stereo_src, 44100)
-            }
-
-            # 混合ソース (mix) は 44.1kHz モノラルとして stems に登録 (アップサンプリングによるメモリ爆発の完全防止)
-            mix_mono = np.mean(audio_in, axis=0)
-            stems = {"mix": AudioContext(mix_mono, 44100, "mix")}
 
             logging.info(f"[HTDemucs ONNX Memory] 推論処理を開始しますわ... (ONNX_LOCK 同期)")
             with ONNX_LOCK:
@@ -390,22 +400,56 @@ class HTDemucsSeparator:
                 )
 
             logging.info(f"[HTDemucs ONNX Memory] 分離完了いたしましたわ！ 整合化を開始しますの。")
-
-            # 3. 得られた各ステムの波形データを整合化 (モノラル化前にステレオ音場を抽出し、44.1kHz モノラルで保持)
-            for name, stem_y in separated_stems.items():
-                if stem_y.ndim > 1:
-                    stereo_map[name] = extract_stereo_features(stem_y, 44100)
-                    stem_y = np.mean(stem_y, axis=0)
-                
-                # 逆リサンプリング(44100Hz -> sr)は廃止し、44.1kHzのまま保持
-                stems[name] = AudioContext(stem_y, 44100, name)
+            return build_stem_context_from_separated(
+                audio_in=audio_in,
+                source_is_stereo=source_is_stereo,
+                separated_stems=separated_stems,
+                stereo_extractor=stereo_extractor,
+                sr=44100,
+            )
 
         except Exception as e:
             logging.error(f"[ERROR] [HTDemucs ONNX Memory] 分離実行中に深刻なエラーが発生いたしましたわ (OOM/Type等): {e}", exc_info=True)
             # エラー時はダミーフォールバックせず、そのまま例外を投げてプロセスを異常終了させますの（Fail Fast）
             raise RuntimeError(f"Demucs separation failed for track: {e}")
 
-        return StemContext(stems, stereo=stereo_map)
+
+def build_stem_context_from_separated(
+    audio_in: np.ndarray,
+    source_is_stereo: bool,
+    separated_stems: dict[str, np.ndarray],
+    stereo_extractor: Callable[[np.ndarray, int], dict[str, Any]] | None | bool = None,
+    sr: int = 44100,
+) -> Any:
+    """純粋ドメイン組み立て射: 分離済みステレオ波形から mono AudioContext 群と任意ステレオ特徴量を構築する。
+    stereo_extractor=False を渡すとステレオ解析をスキップして完全疎結合に実行できる。
+    """
+    from analyzer.core import AudioContext, StemContext
+
+    if stereo_extractor is None:
+        from analyzer.stereo_spatial import extract_stereo_features as default_extractor
+        extractor: Callable[[np.ndarray, int], dict[str, Any]] | None = default_extractor
+    elif stereo_extractor is False:
+        extractor = None
+    else:
+        extractor = stereo_extractor
+
+    stereo_map: dict[str, dict[str, Any]] = {}
+    if extractor is not None:
+        stereo_src = audio_in if source_is_stereo else audio_in[0]
+        stereo_map["mix"] = extractor(stereo_src, sr)
+
+    mix_mono = np.mean(audio_in, axis=0)
+    stems = {"mix": AudioContext(mix_mono, sr, "mix")}
+
+    for name, stem_y in separated_stems.items():
+        if stem_y.ndim > 1:
+            if extractor is not None:
+                stereo_map[name] = extractor(stem_y, sr)
+            stem_y = np.mean(stem_y, axis=0)
+        stems[name] = AudioContext(stem_y, sr, name)
+
+    return StemContext(stems, stereo=stereo_map)
 
 
 def init_global_demucs(use_dml: bool = False):

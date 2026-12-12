@@ -361,4 +361,4 @@
 ### Python Phase 0〜2 — Go 先行完了後に実施
 - [x] **P0 【Fix】Python 実バグ修正** (`demucs_daemon.py` `handle_decode_mix` SR 44100 Hz 統一、`librosa_dsp.py` `import torch` 除去＋純 NumPy FFT NAP、`flac_decode.py` 16/24/32-bit LE PCM MD5 フォールバック、`ingester.py` DLQ `harmonics` 永続化、`zig/repair_flac_tags.py`・`check_tag_consistency.py` の `features["demucs"]` タグ欠落修正)
 - [x] **P1 【Cleanup】未使用レガシー Python スクリプト削除** (`pipeline.py`, `main.py`, `analyze_pre/`, `flac_getinfo.py`, `check_db.py`, `worker/worker_{demucs,librosa,essentia,tensor,daemon}.py` 削除) & `infra/` 層抽出 (`infra/config.py`, `infra/stem_io.py`, `infra/feature_tags.py`)
-- [ ] **P2 【Arch】`analyzer/` 純粋関数化 & `models.py` 分離**
+- [x] **P2 【Arch】`analyzer/` 純粋関数化 & `models.py` 分離** (`models.py` のインポート時 `config.toml` 読み込み撤去・`get_models_config()` 遅延化・`build_stem_context_from_separated()` ステレオ抽出注入分離、`analyzer/config_generator.py` の `infra.config` 統一、CPU DSP モジュールの `torch`/`psycopg2`/`sqlite3`/`subprocess` 非依存 AST テスト検証)

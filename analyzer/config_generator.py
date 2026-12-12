@@ -108,25 +108,18 @@ def create_analyzer_toml_if_missing(
 
 def open_in_configured_editor(file_path: str):
     """config.toml に指定されたエディタ（notepad/sakura/code等）で設定ファイルを開きますわ！"""
-    cfg_path = os.path.join(PROJECT_ROOT, "config.toml")
     editor_cmd = "notepad.exe"
 
-    if os.path.exists(cfg_path):
-        try:
-            try:
-                import tomllib
-                with open(cfg_path, "rb") as f:
-                    cfg = tomllib.load(f)
-            except ImportError:
-                import tomli
-                with open(cfg_path, "rb") as f:
-                    cfg = tomli.load(f)
-
-            configured_editor = cfg.get("editor") or cfg.get("tools", {}).get("editor")
-            if configured_editor:
-                editor_cmd = configured_editor
-        except Exception as e:
-            logger.warning(f"config.toml からのエディタ取得に失敗いたしました: {e}")
+    try:
+        from infra.config import load_config_toml
+        cfg = load_config_toml()
+        configured_editor = cfg.get("editor") or cfg.get("tools", {}).get("editor")
+        if configured_editor:
+            editor_cmd = configured_editor
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        logger.warning(f"config.toml からのエディタ取得に失敗いたしました: {e}")
 
     logger.info(f"エディタ [{editor_cmd}] で設定ファイルを開きますわ: {file_path}")
     try:
@@ -157,14 +150,9 @@ def load_analyzer_toml(config_path: str | None = None) -> dict[str, Any]:
         )
 
     try:
-        try:
-            import tomllib
-            with open(config_path, "rb") as f:
-                cfg = tomllib.load(f)
-        except ImportError:
-            import tomli
-            with open(config_path, "rb") as f:
-                cfg = tomli.load(f)
+        import tomllib
+        with open(config_path, "rb") as f:
+            cfg = tomllib.load(f)
     except Exception as e:
         raise RuntimeError(f"analyzer.toml の構文解析に失敗いたしましたわ: {e}")
 
