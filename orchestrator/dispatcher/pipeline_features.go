@@ -126,7 +126,7 @@ func (d *Dispatcher) executeFeatureLane(
 	}
 }
 
-func (d *Dispatcher) cleanupGPUAfterFeatures() error {
+func (d *Dispatcher) cleanupGPUAfterFeatures() (retErr error) {
 	// Cleanup must still run when the feature context has timed out or a lane
 	// has canceled its peer. Release the daemon before trimming idle clients.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -134,7 +134,11 @@ func (d *Dispatcher) cleanupGPUAfterFeatures() error {
 	arbiterHeld := false
 	defer func() {
 		if d.gpuDaemonPool != nil {
-			d.gpuDaemonPool.TrimIdle(0)
+			if retErr != nil {
+				d.gpuDaemonPool.TrimIdle(0)
+			} else {
+				d.gpuDaemonPool.TrimIdle(1)
+			}
 		}
 		if arbiterHeld {
 			d.gpuArbiter.Release()

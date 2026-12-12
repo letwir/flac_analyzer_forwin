@@ -11,6 +11,8 @@ num_workers = 0
 # メモリ防御・リソース割り当て制御パラメータ
 max_ram_ratio = 0.625            # システム最大使用メモリ割合 (例: 62.5%)
 cpu_worker_ratio = 0.80          # CPUコア数に対する最大ワーカー割り当て割合
+# パイプライン同時進行トラック数上限 (0 = 自動 min(num_workers, 4); GPU Demucs と CPU 特徴量/和声/タグ書きを並列オーバーラップ)
+max_downstream_tracks = 4
 estimated_worker_ram_gb = 3.5    # ワーカー1基あたりの想定メモリ使用量 (GB: 長尺トラック対応推奨値)
 min_avail_ram_gb = 3.5           # 最低保証空きメモリ容量 (GB)
 min_avail_disk_gb = 5.0          # 最低保証空きディスク容量 (GB: queue/temp ドライブ空き容量監視)

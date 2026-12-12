@@ -483,13 +483,37 @@ func (d *Dispatcher) executeDemucsStage(
 		gpuArbiterReleased = true
 	}
 	d.demucsPool.Release(demucsClient)
+	// Release executionLease BEFORE demucsScheduler (strict LIFO) so the next
+	// worker waking from demucsScheduler.AcquireWithContext cannot race on
+	// reserveExecutionAdmission().
+	if !leaseReleased {
+		d.releaseExecutionAdmission(executionLease)
+		leaseReleased = true
+	}
 	if !demucsReleased {
 		d.demucsScheduler.Release()
 		demucsReleased = true
 	}
-	if !leaseReleased {
-		d.releaseExecutionAdmission(executionLease)
-		leaseReleased = true
+
+	// Overlap CPU-only harmonics extraction with the tail of wavefront.Wait()
+	// while all stem SHM arenas are already written and frozen.
+	type harmonicsResult struct {
+		out string
+		err error
+	}
+	var harmDone chan harmonicsResult
+	if sepErr == nil && sepResp != nil && len(sepResp.Stems) > 0 && d.cpuDaemonPool != nil {
+		harmSR := sepResp.SR
+		if harmSR == 0 {
+			harmSR = 44100
+		}
+		harmHash := sepResp.AudioHash
+		harmStems := sepResp.Stems
+		harmDone = make(chan harmonicsResult, 1)
+		go func() {
+			out, hErr := d.executeHarmonicsStage(waveCtx, harmSR, harmHash, harmStems)
+			harmDone <- harmonicsResult{out: out, err: hErr}
+		}()
 	}
 
 	var cpuResp *DaemonResponse
@@ -504,6 +528,11 @@ func (d *Dispatcher) executeDemucsStage(
 	wavefront.CloseInput()
 	cpuResp, gpuResp, waveHash, waveSR, waveErr = wavefront.Wait()
 
+	var harmRes harmonicsResult
+	if harmDone != nil {
+		harmRes = <-harmDone
+	}
+
 	var cleanupErr error
 	if err := d.gpuArbiter.Acquire(ctxPost); err == nil {
 		gpuClient, err := d.gpuDaemonPool.Acquire(ctxPost)
@@ -514,7 +543,14 @@ func (d *Dispatcher) executeDemucsStage(
 			cleanupErr = fmt.Errorf("acquire GPU daemon for cleanup: %w", err)
 		}
 		if d.gpuDaemonPool != nil {
-			d.gpuDaemonPool.TrimIdle(0)
+			// Retain 1 warm GPU feature daemon on healthy tracks (CleanupGPU already
+			// empties CUDA cache; idle drain trims to 0 in durable_queue.go). On any
+			// error, trim to 0 so a wedged daemon is never reused.
+			if cleanupErr != nil || sepErr != nil || waveErr != nil {
+				d.gpuDaemonPool.TrimIdle(0)
+			} else {
+				d.gpuDaemonPool.TrimIdle(1)
+			}
 		}
 		d.gpuArbiter.Release()
 	} else {
@@ -545,6 +581,11 @@ func (d *Dispatcher) executeDemucsStage(
 		return "", 0, nil, nil, nil, fmt.Errorf("GPU cleanup failed: %w", cleanupErr)
 	}
 
+	if harmDone != nil && harmRes.err != nil {
+		closeArenaOnError()
+		return "", 0, nil, nil, nil, harmRes.err
+	}
+
 	if sepResp.AudioHash != waveHash || sepResp.SR != waveSR {
 		closeArenaOnError()
 		return "", 0, nil, nil, nil, fmt.Errorf("final Demucs response does not match stem transfer metadata")
@@ -557,6 +598,9 @@ func (d *Dispatcher) executeDemucsStage(
 	if err != nil {
 		closeArenaOnError()
 		return "", 0, nil, nil, nil, fmt.Errorf("join stem wavefront features: %w", err)
+	}
+	if harmDone != nil {
+		joinedFeatures.HarmonicsOut = harmRes.out
 	}
 	if len(sepResp.Stereo) > 0 {
 		mergedLib, mergeErr := mergeStereoIntoLibrosaJSON(joinedFeatures.LibOut, sepResp.Stereo)

@@ -123,3 +123,23 @@ func TestNormalizeConfigPinsDemucsToOneDedicatedSlot(t *testing.T) {
 		t.Fatalf("Demucs config = concurrent:%d daemon:%d, want 1:1", cfg.DemucsConcurrentLimit, cfg.DemucsDaemonCapacity)
 	}
 }
+
+func TestNormalizeConfigMaxDownstreamTracks(t *testing.T) {
+	// Default (0) auto-scales up to 4 bounded by effective workers.
+	cfgAuto := NormalizeConfig(&RawConfig{}, 128.0, 32, "", nil)
+	if cfgAuto.MaxDownstreamTracks != 4 {
+		t.Fatalf("default MaxDownstreamTracks = %d, want 4", cfgAuto.MaxDownstreamTracks)
+	}
+
+	// Explicit value within worker count is preserved.
+	cfgExplicit := NormalizeConfig(&RawConfig{Orchestrator: OrchestratorConfig{MaxDownstreamTracks: 6}}, 128.0, 32, "", nil)
+	if cfgExplicit.MaxDownstreamTracks != 6 {
+		t.Fatalf("explicit MaxDownstreamTracks = %d, want 6", cfgExplicit.MaxDownstreamTracks)
+	}
+
+	// Explicit value exceeding worker count is clamped to effective workers.
+	cfgClamped := NormalizeConfig(&RawConfig{Orchestrator: OrchestratorConfig{NumWorkers: 2, MaxDownstreamTracks: 10}}, 32.0, 8, "", nil)
+	if cfgClamped.MaxDownstreamTracks != 2 {
+		t.Fatalf("clamped MaxDownstreamTracks = %d, want 2", cfgClamped.MaxDownstreamTracks)
+	}
+}

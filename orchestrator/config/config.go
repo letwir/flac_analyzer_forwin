@@ -58,6 +58,7 @@ type OrchestratorConfig struct {
 	DemucsTimeoutSec           int     `toml:"demucs_timeout_sec"`
 	AdaptiveTimeoutRatio       float64 `toml:"adaptive_timeout_ratio"`
 	MaxAdaptiveTimeoutSec      int     `toml:"max_adaptive_timeout_sec"`
+	MaxDownstreamTracks        int     `toml:"max_downstream_tracks"`
 }
 
 // Config represents the fully normalized, runtime-validated configuration domain object.
@@ -101,4 +102,5 @@ type Config struct {
 	DemucsTimeoutSec           int
 	AdaptiveTimeoutRatio       float64
 	MaxAdaptiveTimeoutSec      int
+	MaxDownstreamTracks        int
 }

@@ -154,8 +154,13 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 		}
 	}
 	d.refreshQueueLengthMetric()
-	if len(d.taskQueue) == 0 && atomic.LoadInt32(&d.activeTaskCount) == 0 && d.cpuDaemonPool != nil {
-		d.cpuDaemonPool.TrimIdle(1)
+	if len(d.taskQueue) == 0 && atomic.LoadInt32(&d.activeTaskCount) == 0 {
+		if d.cpuDaemonPool != nil {
+			d.cpuDaemonPool.TrimIdle(1)
+		}
+		if d.gpuDaemonPool != nil {
+			d.gpuDaemonPool.TrimIdle(0)
+		}
 	}
 	return readyWorkers
 }

@@ -74,6 +74,14 @@ func NormalizeConfig(
 
 	effectiveWorkers, effectiveRamRatio := ComputeDynamicWorkers(raw, totalRamGB, numCPU)
 
+	maxDownstreamTracks := raw.Orchestrator.MaxDownstreamTracks
+	if maxDownstreamTracks <= 0 {
+		maxDownstreamTracks = min(max(effectiveWorkers, 1), 4)
+	}
+	if effectiveWorkers > 0 && maxDownstreamTracks > effectiveWorkers {
+		maxDownstreamTracks = effectiveWorkers
+	}
+
 	targetLogLevelStr := "info"
 	if explicitLogLevel != "" {
 		targetLogLevelStr = explicitLogLevel
@@ -236,6 +244,7 @@ func NormalizeConfig(
 		DemucsTimeoutSec:           demucsTimeoutSec,
 		AdaptiveTimeoutRatio:       adaptiveTimeoutRatio,
 		MaxAdaptiveTimeoutSec:      maxAdaptiveTimeoutSec,
+		MaxDownstreamTracks:        maxDownstreamTracks,
 	}
 }
 

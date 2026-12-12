@@ -462,10 +462,14 @@ func (d *Dispatcher) admissionPlanForTask(task TaskPayload) (taskAdmissionPlan, 
 
 	d.admissionMu.Lock()
 	defer d.admissionMu.Unlock()
+	downstreamCap := cfg.MaxDownstreamTracks
+	if downstreamCap <= 0 {
+		downstreamCap = 1
+	}
 	capacity := AdmissionCapacity{
 		HostRAMBytes:       ramBudget(memInfo.TotalPhys, cfg.MaxRamRatio),
 		DedicatedVRAMBytes: gpu.DedicatedTotalBytes,
-		DownstreamTracks:   1,
+		DownstreamTracks:   downstreamCap,
 		CPULanes:           max(cfg.NumWorkers, 1),
 		GPULanes:           1,
 		DemucsSlots:        1,

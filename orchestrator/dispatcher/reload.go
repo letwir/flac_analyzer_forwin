@@ -35,6 +35,9 @@ func (d *Dispatcher) UpdateConfig(newCfg Config) map[string]string {
 	if oldCfg.DemucsConcurrentLimit != newCfg.DemucsConcurrentLimit {
 		diff["demucs_concurrent_limit"] = fmt.Sprintf("%d -> %d", oldCfg.DemucsConcurrentLimit, newCfg.DemucsConcurrentLimit)
 	}
+	if oldCfg.MaxDownstreamTracks != newCfg.MaxDownstreamTracks {
+		diff["max_downstream_tracks"] = fmt.Sprintf("%d -> %d", oldCfg.MaxDownstreamTracks, newCfg.MaxDownstreamTracks)
+	}
 	if oldCfg.LogLevel != newCfg.LogLevel {
 		diff["log_level"] = fmt.Sprintf("%s -> %s", oldCfg.LogLevel, newCfg.LogLevel)
 		d.logLevel = newCfg.LogLevel

@@ -195,6 +195,7 @@ func run() (exitCode int) {
 	if singleFile != "" {
 		dispConfig.NumWorkers = 1
 		dispConfig.DemucsConcurrentLimit = 1
+		dispConfig.MaxDownstreamTracks = 1
 		disp := dispatcher.NewDispatcher(*dispConfig, stateDB)
 		payload, err := dispatcher.NewSingleFilePayload(singleFile, forceSingle)
 		if err != nil {
@@ -283,8 +284,8 @@ func run() (exitCode int) {
 	// 5. Initialize Dispatcher
 	disp := dispatcher.NewDispatcher(*dispConfig, stateDB)
 	disp.Start()
-	log.Printf("Dispatcher started with %d workers (Demucs Limit: %d, MaxRamRatio: %.1f%%, VirtualLock: %v, LogLevel: %v)\n",
-		dispConfig.NumWorkers, dispConfig.DemucsConcurrentLimit, dispConfig.MaxRamRatio*100, enableVirtualLock, dispConfig.LogLevel)
+	log.Printf("Dispatcher started with %d workers (Downstream: %d, Demucs Limit: %d, MaxRamRatio: %.1f%%, VirtualLock: %v, LogLevel: %v)\n",
+		dispConfig.NumWorkers, dispConfig.MaxDownstreamTracks, dispConfig.DemucsConcurrentLimit, dispConfig.MaxRamRatio*100, enableVirtualLock, dispConfig.LogLevel)
 
 	// 5.1 Start DLQ Auto-Retry Scheduler
 	disp.StartDlqRetryScheduler(context.Background())
