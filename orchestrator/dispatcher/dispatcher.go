@@ -147,16 +147,7 @@ func NewDispatcher(cfg Config, db *state.DB) *Dispatcher {
 	}
 
 	parentDir := findProjectRoot()
-	pythonPath := "python.exe"
-	venvPython := filepath.Join(parentDir, ".venv", "Scripts", "python.exe")
-	if _, err := os.Stat(venvPython); err == nil {
-		pythonPath = venvPython
-	} else {
-		venvPythonUnix := filepath.Join(parentDir, ".venv", "bin", "python")
-		if _, err := os.Stat(venvPythonUnix); err == nil {
-			pythonPath = venvPythonUnix
-		}
-	}
+	pythonPath := ResolvePythonRuntime(parentDir)
 	var envVars []string
 	for k, v := range cfg.PythonEnv {
 		envVars = append(envVars, fmt.Sprintf("%s=%s", strings.ToUpper(k), v))

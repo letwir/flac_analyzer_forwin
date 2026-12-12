@@ -496,9 +496,39 @@ func (c *WorkerDaemonClient) closeLocked() error {
 	return nil
 }
 
+// IsAlive satisfies PooledProcess by reporting whether the daemon process is active.
+func (c *WorkerDaemonClient) IsAlive() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.closed && c.cmd != nil && c.cmd.Process != nil
+}
+
+// TaskCount satisfies PooledProcess by returning the completed request count.
+func (c *WorkerDaemonClient) TaskCount() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.taskCount
+}
+
 // Close gracefully closes stdin and terminates the worker daemon process.
 func (c *WorkerDaemonClient) Close() error {
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.closeLocked()
 }
+
+// ForceClose satisfies PooledProcess by terminating the worker daemon process.
+func (c *WorkerDaemonClient) ForceClose() error {
+	return c.Close()
+}
+
+var _ PooledProcess = (*WorkerDaemonClient)(nil)

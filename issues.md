@@ -356,7 +356,7 @@
 - [x] **G4 【Arch】`AdmissionController` 単一化（レガシー `ramAdmissions` / `EvaluateGoNoGo` 削除）、`state.ReadStore`/`QueueStore` 分離、`CatalogRepository` & `IngestStore` 抽出** (`gatekeeper.go` 純粋化、`task_state.file_size_bytes` インデックス化、`catalog_repository.go` へ PG/DLQ SQL 集約)
 
 ### Go Phase 5 — IPC ジェネリック化 & `Dispatcher` スリム化
-- [ ] **G5 【Arch】`ProcessPool[C]` 統合、`ScriptRunner`/`CueExpander` 抽出（ダミー `&Dispatcher{}` 撤去）、`executeDemucsStage` 分割、`TrackFeatureBundle` 型導入**
+- [x] **G5 【Arch】`ProcessPool[C]` 統合、`ScriptRunner`/`CueExpander` 抽出（ダミー `&Dispatcher{}` 撤去）、`executeDemucsStage` 分割、`TrackFeatureBundle` 型導入** (`process_pool.go`, `feature_bundle.go`, `python_runner.go`, `cue_inspector.go`, `unreg_preflight.go`, `pipeline_demucs.go`)
 
 ### Python Phase 0〜2 — Go 先行完了後に実施
 - [ ] **P0 【Fix】Python 実バグ修正** (`demucs_daemon.py` `handle_decode_mix` SR、`librosa_dsp.py` `import torch` 除去、`flac_decode.py` MD5 フォールバック、`ingester.py` DLQ `harmonics`、`zig/` `demucs` タグ欠落)

@@ -221,13 +221,8 @@ func CheckUnregisteredSingleFile(ctx context.Context, cfg Config, sqliteDB *stat
 	}
 	defer pg.Close()
 
-	inspector := &Dispatcher{
-		config:       cfg,
-		executionCtx: ctx,
-		logLevel:     cfg.LogLevel,
-		eventLog:     cfg.EventLog,
-	}
-	tasks, err := inspector.ExpandSingleFile(payload)
+	expander := NewCueExpander(NewPythonScriptRunner(cfg, nil, nil))
+	tasks, err := expander.Expand(ctx, payload)
 	if err != nil {
 		return UnregPreflightResult{}, err
 	}

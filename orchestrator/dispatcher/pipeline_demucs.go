@@ -284,7 +284,6 @@ func (d *Dispatcher) executeDemucsStage(
 
 	var arenaSet *WorkerArenaSet
 	var tagsMap map[string]string
-	var allocError error
 	var arenaCleanupErr error
 	defer func() {
 		retErr = errors.Join(retErr, arenaCleanupErr)
@@ -297,81 +296,12 @@ func (d *Dispatcher) executeDemucsStage(
 	}
 
 	if storageMode == StorageModeSHM {
-		ratio := currentCfg.ShmExpansionRatio
-		if ratio <= 0 {
-			ratio = 3.5
-		}
-		estimatedSize := uint32(EstimateShmSizeForTaskWithRatio(task, ratio))
-
-		shmAllocStart := time.Now()
-		d.allocMutex.Lock()
-		arenaSet = d.arenaPool.GetWorkerArenaSet(id)
-		for {
-			memInfo, err := d.observer().GetMemoryInfo()
-			if err != nil || memInfo == nil {
-				d.LogWarn("[W-%d] Memory check failed: %v", id, err)
-				break
-			}
-			availPhysMem := memInfo.AvailPhys
-			totalStemsNeeded := uint64(estimatedSize) * uint64(len(stems))
-			requiredMem := totalStemsNeeded + (2 * 1024 * 1024 * 1024)
-			if availPhysMem > requiredMem {
-				break
-			}
-			d.LogInfo("[W-%d] Waiting for memory for all stems (%d MB total)... (Avail: %d MB)", id, totalStemsNeeded/1024/1024, availPhysMem/1024/1024)
-
-			d.allocMutex.Unlock()
-			if err := waitForExecutionDelay(ctxDemucs, 3*time.Second); err != nil {
-				closeArenaOnError()
-				return "", 0, nil, nil, nil, fmt.Errorf("memory wait cancelled: %w", err)
-			}
-			d.allocMutex.Lock()
-		}
-
-		retryCount := currentCfg.ShmRetryCount
-		if retryCount <= 0 {
-			retryCount = 5
-		}
-		retryDelaySec := currentCfg.ShmRetryDelaySec
-		if retryDelaySec <= 0 {
-			retryDelaySec = 8
-		}
-
-		for attempt := 1; attempt <= retryCount; attempt++ {
-			allocError = nil
-			for _, stem := range stems {
-				if _, err := arenaSet.GetOrCreateArena(stem, estimatedSize); err != nil {
-					allocError = fmt.Errorf("Failed to allocate/reuse SHM arena for %s (attempt %d/%d): %v", stem, attempt, retryCount, err)
-					break
-				}
-			}
-			if allocError == nil {
-				break
-			}
-
-			if attempt < retryCount {
-				d.LogWarn("[W-%d] SHM arena allocation limit hit (attempt %d/%d): %v. Throttling queue & sleeping %d seconds...", id, attempt, retryCount, allocError, retryDelaySec)
-				d.allocMutex.Unlock()
-				if err := waitForExecutionDelay(ctxDemucs, time.Duration(retryDelaySec)*time.Second); err != nil {
-					closeArenaOnError()
-					return "", 0, nil, nil, nil, fmt.Errorf("SHM retry delay cancelled: %w", err)
-				}
-				d.allocMutex.Lock()
-			}
-		}
-		d.allocMutex.Unlock()
-
-		if d.statsTracker != nil {
-			d.statsTracker.RecordShmAllocDuration(time.Since(shmAllocStart))
-			d.statsTracker.RecordStageDuration("shm_alloc", time.Since(shmAllocStart))
-		}
-
-		if allocError != nil {
+		var allocErr error
+		arenaSet, tagsMap, allocErr = d.allocateDemucsStorageArenas(ctxDemucs, id, task, stems, currentCfg)
+		if allocErr != nil {
 			closeArenaOnError()
-			return "", 0, nil, nil, nil, allocError
+			return "", 0, nil, nil, nil, allocErr
 		}
-
-		tagsMap = arenaSet.GetTagsMap()
 	}
 
 	// Actual GPU/Demucs execution capacity is acquired only after the backing
@@ -534,32 +464,7 @@ func (d *Dispatcher) executeDemucsStage(
 		harmRes = <-harmDone
 	}
 
-	var cleanupErr error
-	if err := d.gpuArbiter.Acquire(ctxPost); err == nil {
-		gpuClient, err := d.gpuDaemonPool.Acquire(ctxPost)
-		if err == nil {
-			cleanupErr = gpuClient.CleanupGPU(ctxPost)
-			d.gpuDaemonPool.Release(gpuClient)
-		} else {
-			cleanupErr = fmt.Errorf("acquire GPU daemon for cleanup: %w", err)
-		}
-		if d.gpuDaemonPool != nil {
-			// Retain 1 warm GPU feature daemon on healthy tracks (CleanupGPU already
-			// empties CUDA cache; idle drain trims to 0 in durable_queue.go). On any
-			// error, trim to 0 so a wedged daemon is never reused.
-			if cleanupErr != nil || sepErr != nil || waveErr != nil {
-				d.gpuDaemonPool.TrimIdle(0)
-			} else {
-				d.gpuDaemonPool.TrimIdle(1)
-			}
-		}
-		d.gpuArbiter.Release()
-	} else {
-		cleanupErr = fmt.Errorf("acquire GPU arbiter for cleanup: %w", err)
-		if d.gpuDaemonPool != nil {
-			d.gpuDaemonPool.TrimIdle(0)
-		}
-	}
+	cleanupErr := d.cleanupDemucsGPULane(ctxPost, sepErr != nil || waveErr != nil)
 
 	if sepErr != nil {
 		if cleanupErr != nil {
@@ -595,21 +500,19 @@ func (d *Dispatcher) executeDemucsStage(
 		closeArenaOnError()
 		return "", 0, nil, nil, nil, err
 	}
-	joinedFeatures, err := joinFeatureLaneResponses(cpuResp, gpuResp)
+	harmOut := ""
+	if harmDone != nil {
+		harmOut = harmRes.out
+	}
+	bundle, err := JoinFeatureBundle(cpuResp, gpuResp, sepResp.Stereo, harmOut)
 	if err != nil {
 		closeArenaOnError()
 		return "", 0, nil, nil, nil, fmt.Errorf("join stem wavefront features: %w", err)
 	}
-	if harmDone != nil {
-		joinedFeatures.HarmonicsOut = harmRes.out
-	}
-	if len(sepResp.Stereo) > 0 {
-		mergedLib, mergeErr := mergeStereoIntoLibrosaJSON(joinedFeatures.LibOut, sepResp.Stereo)
-		if mergeErr != nil {
-			closeArenaOnError()
-			return "", 0, nil, nil, nil, fmt.Errorf("merge stereo features: %w", mergeErr)
-		}
-		joinedFeatures.LibOut = mergedLib
+	joinedFeatures, err := bundle.ToFeatureOutputs()
+	if err != nil {
+		closeArenaOnError()
+		return "", 0, nil, nil, nil, fmt.Errorf("serialize stem wavefront features: %w", err)
 	}
 	d.recordFeatureLaneStats(demucsStageStart, cpuResp, gpuResp)
 
@@ -700,4 +603,116 @@ func (d *Dispatcher) executeMixOnlyStage(id int, task TaskPayload, storageMode S
 		features.LibOut = mergedLib
 	}
 	return response.AudioHash, features, arenaSet, nil
+}
+
+// allocateDemucsStorageArenas waits for physical memory headroom and allocates
+// or reuses SHM arenas for every stem required by Demucs separation.
+func (d *Dispatcher) allocateDemucsStorageArenas(
+	ctx context.Context,
+	workerID int,
+	task TaskPayload,
+	stems []string,
+	currentCfg Config,
+) (*WorkerArenaSet, map[string]string, error) {
+	ratio := currentCfg.ShmExpansionRatio
+	if ratio <= 0 {
+		ratio = 3.5
+	}
+	estimatedSize := uint32(EstimateShmSizeForTaskWithRatio(task, ratio))
+
+	shmAllocStart := time.Now()
+	d.allocMutex.Lock()
+	arenaSet := d.arenaPool.GetWorkerArenaSet(workerID)
+	for {
+		memInfo, err := d.observer().GetMemoryInfo()
+		if err != nil || memInfo == nil {
+			d.LogWarn("[W-%d] Memory check failed: %v", workerID, err)
+			break
+		}
+		availPhysMem := memInfo.AvailPhys
+		totalStemsNeeded := uint64(estimatedSize) * uint64(len(stems))
+		requiredMem := totalStemsNeeded + (2 * 1024 * 1024 * 1024)
+		if availPhysMem > requiredMem {
+			break
+		}
+		d.LogInfo("[W-%d] Waiting for memory for all stems (%d MB total)... (Avail: %d MB)", workerID, totalStemsNeeded/1024/1024, availPhysMem/1024/1024)
+
+		d.allocMutex.Unlock()
+		if err := waitForExecutionDelay(ctx, 3*time.Second); err != nil {
+			return arenaSet, nil, fmt.Errorf("memory wait cancelled: %w", err)
+		}
+		d.allocMutex.Lock()
+	}
+
+	retryCount := currentCfg.ShmRetryCount
+	if retryCount <= 0 {
+		retryCount = 5
+	}
+	retryDelaySec := currentCfg.ShmRetryDelaySec
+	if retryDelaySec <= 0 {
+		retryDelaySec = 8
+	}
+
+	var allocError error
+	for attempt := 1; attempt <= retryCount; attempt++ {
+		allocError = nil
+		for _, stem := range stems {
+			if _, err := arenaSet.GetOrCreateArena(stem, estimatedSize); err != nil {
+				allocError = fmt.Errorf("Failed to allocate/reuse SHM arena for %s (attempt %d/%d): %v", stem, attempt, retryCount, err)
+				break
+			}
+		}
+		if allocError == nil {
+			break
+		}
+
+		if attempt < retryCount {
+			d.LogWarn("[W-%d] SHM arena allocation limit hit (attempt %d/%d): %v. Throttling queue & sleeping %d seconds...", workerID, attempt, retryCount, allocError, retryDelaySec)
+			d.allocMutex.Unlock()
+			if err := waitForExecutionDelay(ctx, time.Duration(retryDelaySec)*time.Second); err != nil {
+				return arenaSet, nil, fmt.Errorf("SHM retry delay cancelled: %w", err)
+			}
+			d.allocMutex.Lock()
+		}
+	}
+	d.allocMutex.Unlock()
+
+	if d.statsTracker != nil {
+		d.statsTracker.RecordShmAllocDuration(time.Since(shmAllocStart))
+		d.statsTracker.RecordStageDuration("shm_alloc", time.Since(shmAllocStart))
+	}
+	if allocError != nil {
+		return arenaSet, nil, allocError
+	}
+	return arenaSet, arenaSet.GetTagsMap(), nil
+}
+
+// cleanupDemucsGPULane empties CUDA cache via the GPU feature daemon and retains
+// one warm daemon on healthy runs (trimming to 0 on any upstream or cleanup error).
+func (d *Dispatcher) cleanupDemucsGPULane(ctx context.Context, upstreamFailed bool) error {
+	var cleanupErr error
+	if err := d.gpuArbiter.Acquire(ctx); err == nil {
+		gpuClient, err := d.gpuDaemonPool.Acquire(ctx)
+		if err == nil {
+			cleanupErr = gpuClient.CleanupGPU(ctx)
+			d.gpuDaemonPool.Release(gpuClient)
+		} else {
+			cleanupErr = fmt.Errorf("acquire GPU daemon for cleanup: %w", err)
+		}
+		if d.gpuDaemonPool != nil {
+			if cleanupErr != nil || upstreamFailed {
+				d.gpuDaemonPool.TrimIdle(0)
+			} else {
+				d.gpuDaemonPool.TrimIdle(1)
+			}
+		}
+		d.gpuArbiter.Release()
+		return cleanupErr
+	} else {
+		cleanupErr = fmt.Errorf("acquire GPU arbiter for cleanup: %w", err)
+		if d.gpuDaemonPool != nil {
+			d.gpuDaemonPool.TrimIdle(0)
+		}
+		return cleanupErr
+	}
 }
