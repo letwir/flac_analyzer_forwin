@@ -53,6 +53,8 @@ def extract_rms_obj(ctx: AudioContext) -> RmsFeatures:
         entropy=stats["entropy"],
         seq=_resample_to_fixed_frames(safe_rms, FIXED_SEQ_FRAMES),
         peak=stats["peak"],
+        min=stats["min"],
+        median=stats["median"],
     )
 
 
@@ -102,6 +104,9 @@ class LibrosaDynamicsPlugin(BasePlugin):
             "rms_mean": rms_feat.mean,
             "rms_std": rms_feat.std,
             "rms_peak": rms_feat.peak,
+            "rms_max": rms_feat.peak,
+            "rms_min": rms_feat.min,
+            "rms_median": rms_feat.median,
             "rms_entropy": rms_feat.entropy,
             "rms_seq": rms_feat.seq,
             "energy": energy_val,

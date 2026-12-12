@@ -34,7 +34,7 @@ class FlacTaggerTests(unittest.TestCase):
             path.write_text(json.dumps(data), encoding="utf-8")
             files.append(path)
         return subprocess.run([
-            sys.executable, "-B", str(Path(__file__).with_name("flac_tagger.py")),
+            sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "flac_tagger.py"),
             "--flac-path", str(self.flac), "--json-path", str(files[0]),
             "--predictions-json-path", str(files[1]), "--tensor-json-path", str(files[2]),
             "--prefix", "CUE_TRACK01", *extra,

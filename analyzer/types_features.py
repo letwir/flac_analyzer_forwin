@@ -108,6 +108,8 @@ class SpectralCentroidFeatures:
     entropy: float
     seq: list[float]
     peak: float
+    min: float = 0.0
+    median: float = 0.0
 
 
 @dataclass
@@ -119,6 +121,8 @@ class RmsFeatures:
     entropy: float
     seq: list[float]
     peak: float
+    min: float = 0.0
+    median: float = 0.0
 
 
 @dataclass
@@ -459,6 +463,7 @@ class RawFeatures:
     mfcc: list[list[float]] = field(default_factory=list)
 
     chord_sequence: list[str] = field(default_factory=list)
+    chord_sequence_beat: list[dict[str, Any]] = field(default_factory=list)
     vocal_f0_seq: list[float] | None = None
 
     scipy_stats_feat: ScipyStatsFeatures | None = None
@@ -819,6 +824,8 @@ def _stem_filter_sequences(raw: RawFeatures, track_id: str) -> dict[str, Any]:
         sequences["mfcc"] = raw.mfcc
     if raw.chord_sequence:
         sequences["chord_sequence"] = raw.chord_sequence
+    if raw.chord_sequence_beat:
+        sequences["chord_sequence_beat"] = raw.chord_sequence_beat
     if raw.rolloff_seq:
         sequences["rolloff"] = raw.rolloff_seq
     if raw.vocal_f0_seq is not None:

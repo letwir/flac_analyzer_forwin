@@ -1,14 +1,15 @@
 [tool.pytest.ini_options]
 minversion = "7.0"
 addopts = "-v --tb=short"
-testpaths = ["tests"]
+testpaths = ["test"]
+pythonpath = ["."]
 python_files = ["test_*.py"]
 
 [tool.coverage.run]
 source = ["analyzer", "flac_decode", "flac_tagger", "zig"]
 omit = [
     ".venv/*",
-    "tests/*",
+    "test/*",
     "docs/*",
     "orchestrator/*",
     "testFLAC/*",

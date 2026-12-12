@@ -80,7 +80,7 @@ def test_e2e_harmonics_pipeline_and_tagger():
 
 
 def test_migration_sql_exists_and_contains_harmonics():
-    sql_path = os.path.join(os.path.dirname(__file__), "sql", "migration_v2_1_harmonics.sql")
+    sql_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sql", "migration_v2_1_harmonics.sql")
     assert os.path.exists(sql_path)
     with open(sql_path, "r", encoding="utf-8") as f:
         sql = f.read()

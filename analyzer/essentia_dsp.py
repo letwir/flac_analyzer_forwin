@@ -16,54 +16,63 @@ from .core import AudioContext, FIXED_SEQ_FRAMES, LIBROSA_LOCK, _resample_to_fix
 from .types import EssentiaFeatures
 
 
+_TONAL_CHORD_SOURCES = ("mix", "bass", "vocals", "vocal", "piano", "guitar", "other")
+
+
 def _calc_chord_sequence(ctx: AudioContext) -> list[str]:
-    """12Dクロマを32区間に集約し、24コードとのコサイン類似度から32要素のコード名時系列を生成しますわ！"""
-    if ctx.source not in ("mix", "bass", "vocal", "piano", "guitar", "other"):
-        return ["C" for _ in range(FIXED_SEQ_FRAMES)]
+    """Classify frames first, then vote: averaging unlike chords invents triads."""
+    if ctx.source not in _TONAL_CHORD_SOURCES:
+        return ["C"] * FIXED_SEQ_FRAMES
 
-    try:
-        chroma_cqt = ctx.chroma_cqt
-        T_len = chroma_cqt.shape[1]
-        if T_len == 0:
-            return ["C" for _ in range(FIXED_SEQ_FRAMES)]
+    chroma = ctx.chroma_cqt
+    n_frames = chroma.shape[1]
+    if n_frames == 0:
+        return ["C"] * FIXED_SEQ_FRAMES
 
-        chords_dic: dict[str, list[str]] = cast(
-            dict[str, list[str]], CHORDS_DIC["chords_dic"]
-        )
-        chord_names: list[str] = sorted(chords_dic.keys())
-        chord_mat = np.zeros((len(chord_names), 12), dtype=np.float64)
-        for i, cn in enumerate(chord_names):
-            for n in chords_dic[cn]:
-                chord_mat[i, NOTES.index(n)] = 1.0
-            norm = np.linalg.norm(chord_mat[i])
-            if norm > 1e-10:
-                chord_mat[i] /= norm
+    chords_dic = cast(dict[str, list[str]], CHORDS_DIC["chords_dic"])
+    chord_names = sorted(chords_dic)
+    templates = np.zeros((len(chord_names), 12), dtype=np.float64)
+    for i, name in enumerate(chord_names):
+        for note in chords_dic[name]:
+            templates[i, NOTES.index(note)] = 1.0
+    templates /= np.linalg.norm(templates, axis=1, keepdims=True)
 
-        chroma_norm = chroma_cqt / (
-            np.max(np.abs(chroma_cqt), axis=0, keepdims=True) + 1e-10
-        )
+    energy = np.linalg.norm(chroma, axis=0)
+    similarities = templates @ (chroma / np.maximum(energy, 1e-10))
+    labels = np.argmax(similarities, axis=0)
+    confidence = np.max(similarities, axis=0)
+    weights = energy * np.clip(confidence, 0.0, 1.0)
+    edges = np.linspace(0, n_frames, FIXED_SEQ_FRAMES + 1, dtype=int)
+    result: list[str] = []
+    for start, end in zip(edges[:-1], edges[1:]):
+        end = min(n_frames, max(start + 1, end))
+        votes = np.bincount(labels[start:end], weights=weights[start:end],
+                            minlength=len(chord_names))
+        if not np.any(votes > 1e-10):
+            result.append(result[-1] if result else "C")
+        else:
+            result.append(chord_names[int(np.argmax(votes))])
+    return result
 
-        # カテゴリ番号の線形補間(np.interp)は存在しないコードを捏造するため廃止し、
-        # FIXED_SEQ_FRAMES 区間ごとの平均クロマに対する最近傍コードで集約する。
-        edges = np.linspace(0, T_len, FIXED_SEQ_FRAMES + 1)
-        result: list[str] = []
-        for seg_idx in range(FIXED_SEQ_FRAMES):
-            s = int(edges[seg_idx])
-            e = max(s + 1, int(edges[seg_idx + 1]))
-            seg_chroma = np.mean(chroma_norm[:, s:min(e, T_len)], axis=1)
-            seg_norm = float(np.linalg.norm(seg_chroma))
-            if seg_norm <= 1e-10:
-                result.append(result[-1] if result else "C")
-                continue
-            sims = chord_mat @ (seg_chroma / seg_norm)
-            result.append(chord_names[int(np.argmax(sims))])
-        return result[:FIXED_SEQ_FRAMES]
 
-    except Exception as e:
-        logging.exception(
-            f"[ChordSequence] コード列推定エラー (source: {ctx.source}): {e}"
-        )
-        return ["C" for _ in range(FIXED_SEQ_FRAMES)]
+def _calc_beat_chord_sequence(ctx: AudioContext) -> list[dict[str, Any]]:
+    """Expose compact beat-resolution harmony without the legacy 32-bin limit."""
+    if ctx.source not in _TONAL_CHORD_SOURCES or ctx.chroma_cqt.shape[1] == 0:
+        return []
+
+    from .harmonics_chords import extract_beat_chord_sequence
+
+    # Synthetic/injected chroma needs the estimator's regular-grid fallback,
+    # not beat tracking on an empty or silent waveform.
+    beats = (np.empty(0, dtype=np.int32)
+             if np.max(np.abs(ctx.y), initial=0.0) <= 1e-9
+             else ctx.tempobeat[1])
+    sequence, _ = extract_beat_chord_sequence(
+        ctx.chroma_cqt, beats, sr=ctx.sr, hop_length=512, extended=True
+    )
+    return [{"beat": int(entry["beat"]), "time_sec": float(entry["time_sec"]),
+             "chord": str(entry["chord"]), "chord_full": str(entry["chord_full"]),
+             "conf": float(entry["conf"])} for entry in sequence]
 
 
 def _calc_vocal_f0_seq(ctx: AudioContext) -> list[float] | None:

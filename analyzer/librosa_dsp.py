@@ -49,7 +49,7 @@ from .core import (
     _resample_to_fixed_frames,
     product_all,
 )
-from .essentia_dsp import _calc_chord_sequence, _calc_vocal_f0_seq
+from .essentia_dsp import _calc_beat_chord_sequence, _calc_chord_sequence, _calc_vocal_f0_seq
 from .librosa_dynamics import (
     _calc_rms_stats,
     extract_crest_factor,
@@ -169,8 +169,70 @@ def extract_spectral_centroid_sd(ctx: AudioContext) -> float:
 
 
 def extract_section(ctx: AudioContext) -> SectionFeatures:
-    """セクション構造特徴量を算出しますわ！"""
-    return SectionFeatures(section_count=0, section_length_std=0.0, drop_position=0.0)
+    """Compare balanced, interval-pooled timbre/harmony; report durations in seconds."""
+    if ctx.source != "mix" or ctx.sr <= 0 or len(ctx.y) < ctx.sr:
+        return SectionFeatures(0, 0.0, 0.0)
+
+    with LIBROSA_LOCK:
+        rms = librosa.feature.rms(S=ctx.spectro)[0]
+    if rms.size == 0 or float(np.max(rms)) < 1e-9:
+        return SectionFeatures(0, 0.0, 0.0)
+    # A DC signal has no sections; STFT padding otherwise invents edge timbre.
+    if float(np.ptp(ctx.y)) <= 1e-9:
+        return SectionFeatures(1, 0.0, 0.0)
+
+    from scipy.ndimage import uniform_filter1d
+    from scipy.signal import find_peaks
+    from .structure_ssm import compute_novelty_curve, compute_ssm
+
+    hop_length = 512
+    duration = len(ctx.y) / ctx.sr
+    chroma, centroid = ctx.chroma, ctx.centroid
+    n_frames = min(chroma.shape[1], len(rms), len(centroid))
+    if n_frames < 4:
+        return SectionFeatures(1, 0.0, 0.0)
+
+    beats = np.unique(np.clip(np.asarray(ctx.tempobeat[1], dtype=int), 0, n_frames))
+    if len(beats) >= 8:
+        edges = np.unique(np.concatenate(([0], beats, [n_frames])))
+    else:
+        step = max(1, round(0.5 * ctx.sr / hop_length))
+        edges = np.append(np.arange(0, n_frames, step), n_frames)
+
+    # Pool the whole interval, not only the (often transient) beat frame.
+    unit_chroma = np.column_stack([
+        chroma[:, start:end].mean(axis=1) for start, end in zip(edges[:-1], edges[1:])
+    ])
+    unit_rms = np.array([rms[start:end].mean() for start, end in zip(edges[:-1], edges[1:])])
+    unit_cent = np.array([centroid[start:end].mean() for start, end in zip(edges[:-1], edges[1:])])
+    unit_chroma /= np.maximum(np.linalg.norm(unit_chroma, axis=0, keepdims=True), 1e-9)
+    rms_norm = unit_rms / (np.max(unit_rms) + 1e-9)
+    centroid_norm = unit_cent / (np.max(unit_cent) + 1e-9)
+    features = np.vstack((unit_chroma, rms_norm * 2.0, centroid_norm * 1.5))
+    ssm = compute_ssm(features)
+    # Edge transients must not turn a stationary tone into a song structure.
+    if (1.0 - float(np.percentile(ssm, 10))) < 0.05 or float(np.std(ssm)) < 0.02:
+        return SectionFeatures(1, 0.0, 0.0)
+
+    n_units = features.shape[1]
+    kernel_size = 2 * max(2, min(8, n_units // 4))
+    novelty = compute_novelty_curve(ssm, kernel_size=kernel_size)
+    peaks, _ = find_peaks(novelty, distance=max(2, kernel_size // 2), prominence=0.12)
+    times = np.clip(edges.astype(float) * hop_length / ctx.sr, 0.0, duration)
+    times[-1] = duration
+    boundaries = np.concatenate(([0.0], times[peaks], [duration]))
+    lengths = np.diff(boundaries)
+
+    smooth_rms = uniform_filter1d(rms[:n_frames].astype(float),
+                                size=max(1, round(0.5 * ctx.sr / hop_length)), mode="nearest")
+    rise = np.diff(smooth_rms, prepend=smooth_rms[0])
+    if float(np.max(rise)) > 1e-9:
+        drop_frame = int(np.argmax(rise))
+    else:
+        onset = ctx.onset_env
+        drop_frame = int(np.argmax(onset)) if len(onset) else 0
+    drop_position = float(np.clip(drop_frame * hop_length / ctx.sr / duration, 0.0, 1.0))
+    return SectionFeatures(len(lengths), float(np.std(lengths)), drop_position)
 
 
 def extract_temporal_seq(ctx: AudioContext) -> TemporalSeqFeatures:
@@ -265,6 +327,7 @@ def _build_raw_features(
     crest = extract_crest_factor(ctx) if ctx is not None else 0.0
     dyn_range = extract_dynamics_range_seq(ctx) if ctx is not None else []
     chord_seq = _calc_chord_sequence(ctx) if ctx is not None else []
+    beat_chords = _calc_beat_chord_sequence(ctx) if ctx is not None else []
     vocal_f0 = _calc_vocal_f0_seq(ctx) if ctx is not None else None
 
     # 6次元 tonnetz リスト
@@ -291,15 +354,15 @@ def _build_raw_features(
         rms_std=rms_feat.std,
         rms_peak=rms_feat.peak,
         rms_max=rms_feat.peak,
-        rms_min=0.0,
-        rms_median=0.0,
+        rms_min=rms_feat.min,
+        rms_median=rms_feat.median,
         rms_entropy=rms_feat.entropy,
         centroid_mean=cent_feat.mean,
         centroid_std=cent_feat.std,
         centroid_peak=cent_feat.peak,
         centroid_max=cent_feat.peak,
-        centroid_min=0.0,
-        centroid_median=0.0,
+        centroid_min=cent_feat.min,
+        centroid_median=cent_feat.median,
         centroid_entropy=cent_feat.entropy,
         beat_regularity=beat_regularity,
         dominant_pitch=dominant_pitch,
@@ -329,6 +392,7 @@ def _build_raw_features(
         chroma=chroma_feat.seq,
         mfcc=mfcc_feat.seq,
         chord_sequence=chord_seq,
+        chord_sequence_beat=beat_chords,
         vocal_f0_seq=vocal_f0,
         scipy_stats_feat=scipy_stats_feat,
         hilbert_feat=hilbert_feat,

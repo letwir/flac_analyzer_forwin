@@ -11,7 +11,7 @@ import numpy as np
 
 from constants import KEY_PROFILES, NOTES
 from .core import AudioContext, FeatureExtractor, FIXED_SEQ_FRAMES, LIBROSA_LOCK, _resample_to_fixed_frames
-from .essentia_dsp import _calc_chord_sequence
+from .essentia_dsp import _calc_beat_chord_sequence, _calc_chord_sequence
 from .registry_plugins import BasePlugin, register_plugin
 from .types_features import ChromaFeatures, KeyFeatures, TonnetzFeatures
 
@@ -174,4 +174,5 @@ class LibrosaTonalPlugin(BasePlugin):
             "tonnetz": tonnetz_seqs,
             "key_feat": key_feat,
             "chord_sequence": chord_seq,
+            "chord_sequence_beat": _calc_beat_chord_sequence(ctx),
         }

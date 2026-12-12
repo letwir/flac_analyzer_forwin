@@ -52,6 +52,8 @@ def extract_centroid_obj(ctx: AudioContext) -> SpectralCentroidFeatures:
         entropy=stats["entropy"],
         seq=_resample_to_fixed_frames(safe_cent, FIXED_SEQ_FRAMES),
         peak=stats["peak"],
+        min=stats["min"],
+        median=stats["median"],
     )
 
 
@@ -124,6 +126,9 @@ class LibrosaSpectralPlugin(BasePlugin):
             "centroid_mean": cent_feat.mean,
             "centroid_std": cent_feat.std,
             "centroid_peak": cent_feat.peak,
+            "centroid_max": cent_feat.peak,
+            "centroid_min": cent_feat.min,
+            "centroid_median": cent_feat.median,
             "centroid_entropy": cent_feat.entropy,
             "centroid_seq": cent_feat.seq,
             "centroid_delta_seq": delta_seq.tolist(),
