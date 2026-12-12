@@ -9,7 +9,7 @@ import hashlib
 import logging
 import math
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Generic, TypeVar
 
 import librosa
@@ -316,12 +316,14 @@ class StemContext:
     """各ソースごとの AudioContext をラップするコンテキストデータクラスですわ。"""
 
     stems: dict[str, AudioContext]
+    stereo: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def clear(self):
         """内包するすべての AudioContext のメモリを解放しますわ！"""
         for ctx in list(self.stems.values()):
             ctx.clear()
         self.stems.clear()
+        self.stereo.clear()
 
 
 # ─────────────────────────────────────────────

@@ -328,6 +328,7 @@ class HTDemucsSeparator:
 
     def separate(self, y: np.ndarray, sr: int) -> Any:
         from analyzer.core import AudioContext, StemContext
+        from analyzer.stereo_spatial import extract_stereo_features
         import demucs_onnx.inference as inf
 
         try:
@@ -348,6 +349,11 @@ class HTDemucsSeparator:
 
             audio_in = np.ascontiguousarray(audio_in, dtype=np.float32)
 
+            # モノラル化直前のステレオ波形から音場・M/S特徴量を算出 (SHM増加 0 / VRAM 0)
+            stereo_map: dict[str, dict[str, Any]] = {
+                "mix": extract_stereo_features(audio_in, 44100)
+            }
+
             # 混合ソース (mix) は 44.1kHz モノラルとして stems に登録 (アップサンプリングによるメモリ爆発の完全防止)
             mix_mono = np.mean(audio_in, axis=0)
             stems = {"mix": AudioContext(mix_mono, 44100, "mix")}
@@ -365,10 +371,10 @@ class HTDemucsSeparator:
 
             logging.info(f"[HTDemucs ONNX Memory] 分離完了いたしましたわ！ 整合化を開始しますの。")
 
-            # 3. 得られた各ステムの波形データを整合化 (モノラル化、44.1kHz のまま保持)
+            # 3. 得られた各ステムの波形データを整合化 (モノラル化前にステレオ音場を抽出し、44.1kHz モノラルで保持)
             for name, stem_y in separated_stems.items():
-                # ステレオ (2, N) からモノラルへの平均化
                 if stem_y.ndim > 1:
+                    stereo_map[name] = extract_stereo_features(stem_y, 44100)
                     stem_y = np.mean(stem_y, axis=0)
                 
                 # 逆リサンプリング(44100Hz -> sr)は廃止し、44.1kHzのまま保持
@@ -379,7 +385,7 @@ class HTDemucsSeparator:
             # エラー時はダミーフォールバックせず、そのまま例外を投げてプロセスを異常終了させますの（Fail Fast）
             raise RuntimeError(f"Demucs separation failed for track: {e}")
 
-        return StemContext(stems)
+        return StemContext(stems, stereo=stereo_map)
 
 
 def init_global_demucs(use_dml: bool = False):

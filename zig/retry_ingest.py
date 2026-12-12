@@ -109,12 +109,19 @@ def main():
 
     for row in rows:
         audio_hash = row["audio_hash"]
+        row_keys = row.keys()
+        raw_harmonics = row["harmonics"] if "harmonics" in row_keys else None
+        harmonics_val = (
+            psycopg2.extras.Json(json.loads(raw_harmonics))
+            if raw_harmonics
+            else None
+        )
         try:
             query = """
                 INSERT INTO raw.library_flac (
-                    audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, analyzed_at
+                    audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, harmonics, analyzed_at
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP
                 )
                 ON CONFLICT (audio_hash) DO UPDATE SET
                     filepath = EXCLUDED.filepath,
@@ -127,6 +134,7 @@ def main():
                     meta = EXCLUDED.meta,
                     features = EXCLUDED.features,
                     predictions = EXCLUDED.predictions,
+                    harmonics = COALESCE(EXCLUDED.harmonics, raw.library_flac.harmonics),
                     analyzed_at = EXCLUDED.analyzed_at;
             """
             
@@ -141,7 +149,8 @@ def main():
                 (row["title"] or "")[:255],
                 psycopg2.extras.Json(json.loads(row["meta"]) if row["meta"] else {}),
                 psycopg2.extras.Json(json.loads(row["features"]) if row["features"] else {}),
-                psycopg2.extras.Json(json.loads(row["predictions"]) if row["predictions"] else {})
+                psycopg2.extras.Json(json.loads(row["predictions"]) if row["predictions"] else {}),
+                harmonics_val,
             ))
             pg_conn.commit()
             

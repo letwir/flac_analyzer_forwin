@@ -307,3 +307,25 @@
   - `HARMONIC_SURPRISE`（IDyOM統合値）、`HARMONIC_ENTROPY`、`HARMONIC_RHYTHM`、`MODAL_MIXTURE_RATE`、`MODULATION_DENSITY`、`LOOP_COVERAGE`、`TONAL_TENSION`、`MELODIC_IC`、`VOICE_LEADING` 等を既存 Idempotent UPSERT に組み込む。
 - [x] **H5-I4 【Test】End-to-End 統合テスト（解析 → DB保存 → タグ焼き込み → 冪等性確認）**
 - [x] **H5-Done:** テスト通過 → `llm-memory` 記録 → `docs/HANDOVER_v2.1_harmonics.md` 更新 → `git push origin v2.1`。
+
+---
+
+## v2.2 "LLMが音楽を聴ける" 和声表現力拡張 & ステレオ音場解析 (`goal:v2.2-llm-hearing`)
+
+**大目標:** 旧32点固定・長短三和音限定のボトルネックおよびモノラル潰しによるステレオ消失を解消し、VRAM 0 MB・SHM追加容量 0 のまま「LLMが1レコードから和声・ベース・経過和音・ボイシング・楽曲展開・ステレオ音場を聴き取れる」完全スキーマ（`harmonics schema_version: "2.0"` + `features.*.stereo`）を本番パイプラインへ統合する。
+
+- [x] **H6-I1 【Fix】旧32点 `chord_sequence` のカテゴリ線形補間バグ修正**
+  - `analyzer/essentia_dsp.py` の `_calc_chord_sequence` を `np.interp` から 32区間平均クロマ最近傍へ置換し、偽コード生成を根絶。
+- [x] **H6-I2 【Feat】v2.2 拡張和声エンジン (`analyzer/harmonics_chords.py`, `harmonics_metrics.py`, `harmonics_structure.py`, `harmonics_pipeline.py`)**
+  - 32点固定を解除した全拍管理 (`beat_chords`) ＋ 半拍経過和音 (`passing_chords`)。
+  - 133状態拡張コード語彙 (`maj/min/7/maj7/m7/dim/dim7/m7b5/aug/sus4/sus2/N`) ＋ 40%パーセンタイル床除去＋簡潔性事前バイアス。
+  - 残差クロマからのテンション推定 (`9/b9/#9/add9/11/#11/13/b13/6`)。
+  - Demucs `bass` ステム（無ければ低域2オクターブ CQT）連動の分数コード・展開形推定。
+  - 長短2スケール局所キー（短期トニサイゼーション `short_key`）＆ セカンダリードミナント/借用和音分類。
+  - 84-bin 多オクターブ CQT ボイシング・レジスター統計＆セクション別和声ナラティブ要約。
+  - 品質対応ファクタライズ IDyOM モデル＆v2.2指標群。
+- [x] **H6-I3 【Feat】ステレオ音場・M/S 空間解析 (`analyzer/stereo_spatial.py`) & ゼロSHM配線**
+  - `models.py` / `demucs_daemon.py` のモノラル化直前の `(2, N)` 波形から7領域（L/R RMS Balance, L/R Correlation, M/S Width, 5帯域 Width/IPD/Mono互換, 円周統計 IPD, GCC-PHAT ITD, Mono Compatibility）を抽出（SHM追加 0 バイト・VRAM 0 MB）。
+- [x] **H6-I4 【Arch】本番パイプライン完全接続（Python CPU Daemon / Go Orchestrator / PGX / DLQ / Tagger）**
+  - `worker_cpu_daemon.py` (`extract_harmonics`, `CUDA_VISIBLE_DEVICES=-1`)、`orchestrator/dispatcher/*.go`、`flac_tagger.py` (`--harmonics-json-path` + v2.2 & ステレオタグ)、`zig/retry_ingest.py` を完全接続。
+- [x] **H6-I5 【Test】全24件 Python 単体・統合テスト、Go全パッケージビルド＆テスト、実FLAC (`testFLAC/03 Nichiei.flac`) 検証通過**

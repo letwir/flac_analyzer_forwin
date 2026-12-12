@@ -43,13 +43,14 @@ type DemucsStemReadyEvent struct {
 }
 
 type DemucsSeparateResponse struct {
-	Status    string              `json:"status"`
-	AudioHash string              `json:"audio_hash"`
-	SR        int                 `json:"sr"`
-	Stems     map[string]StemInfo `json:"stems"`
-	Profile   map[string]float64  `json:"profile"`
-	Message   string              `json:"message,omitempty"`
-	Traceback string              `json:"traceback,omitempty"`
+	Status    string                            `json:"status"`
+	AudioHash string                            `json:"audio_hash"`
+	SR        int                               `json:"sr"`
+	Stems     map[string]StemInfo               `json:"stems"`
+	Stereo    map[string]map[string]interface{} `json:"stereo,omitempty"`
+	Profile   map[string]float64                `json:"profile"`
+	Message   string                            `json:"message,omitempty"`
+	Traceback string                            `json:"traceback,omitempty"`
 }
 
 type DemucsCheckHashPayload struct {

@@ -19,11 +19,12 @@ import (
 
 // IngestPayload は各ワーカーから収集された特徴量・推論結果のインメモリ統合データですわ！
 type IngestPayload struct {
-	TrackHash    string          `json:"track_hash"`
-	Task         TaskPayload     `json:"task"`
-	LibrosaJSON  json.RawMessage `json:"librosa_json"`
-	EssentiaJSON json.RawMessage `json:"essentia_json"`
-	TensorJSON   json.RawMessage `json:"tensor_json"`
+	TrackHash     string          `json:"track_hash"`
+	Task          TaskPayload     `json:"task"`
+	LibrosaJSON   json.RawMessage `json:"librosa_json"`
+	EssentiaJSON  json.RawMessage `json:"essentia_json"`
+	TensorJSON    json.RawMessage `json:"tensor_json"`
+	HarmonicsJSON json.RawMessage `json:"harmonics_json,omitempty"`
 }
 
 // IngestResult は PostgreSQL への UPSERT 結果を保持するモナド構造体ですの。
@@ -264,7 +265,7 @@ func (d *Dispatcher) processIngestPayloadComplex(payload IngestPayload) {
 		if r := recover(); r != nil {
 			d.LogError("[IngestWorker] Panic recovered during ingestion for %s (Track %d): %v", payload.Task.FlacPath, payload.Task.TrackNumber, r)
 			if payload.Task.RepairRecordID == 0 {
-				_ = d.saveToSQLiteDLQ(payload.TrackHash, payload.Task, filepath.Base(payload.Task.FlacPath), payload.LibrosaJSON, payload.TensorJSON, payload.EssentiaJSON)
+				_ = d.saveToSQLiteDLQ(payload.TrackHash, payload.Task, filepath.Base(payload.Task.FlacPath), payload.LibrosaJSON, payload.TensorJSON, payload.EssentiaJSON, payload.HarmonicsJSON)
 			}
 			d.db.UpdateStatus(payload.Task.FlacPath, payload.Task.TrackNumber, state.StatusFailed, fmt.Sprintf("Panic in IngestWorker: %v", r))
 			metrics.AnalyzerTasksTotal.WithLabelValues("error").Inc()
@@ -339,14 +340,19 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 		return IngestResult{Conflict: task.AnalysisRowID > 0, ErrorMessage: fmt.Sprintf("ingest refused: %v", err)}
 	}
 
+	var harmonicsParam interface{}
+	if len(payload.HarmonicsJSON) > 0 && string(payload.HarmonicsJSON) != "null" {
+		harmonicsParam = string(payload.HarmonicsJSON)
+	}
+
 	// 1. PostgreSQL への直接 UPSERT を試行 (タイムアウト付き context で厳格保護)
 	if d.pgDB != nil {
 		tQueryStart := time.Now()
 		query := `
 			INSERT INTO raw.library_flac (
-				audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, analyzed_at
+				audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, harmonics, analyzed_at
 			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP
+				$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, CURRENT_TIMESTAMP
 			)
 			ON CONFLICT (audio_hash) DO NOTHING;
 		`
@@ -360,12 +366,13 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 						WHEN 'stems_only' THEN jsonb_set(features, '{demucs}', COALESCE($9::jsonb->'demucs', '{}'::jsonb), true)
 						ELSE $9::jsonb END,
 					predictions=CASE WHEN $11='stems_only' THEN predictions ELSE $10::jsonb END,
+					harmonics=COALESCE($15::jsonb, harmonics),
 					analyzed_at=CURRENT_TIMESTAMP
 				WHERE id=$12 AND xmin::text::bigint=$13 AND audio_hash=$14`
 			result, execErr := d.pgDB.ExecContext(ctx, query,
 				task.FlacPath, filename, task.TrackNumber, task.AlbumArtist, task.Album, task.Artist, task.Title,
 				string(metaJSON), string(featuresJSON), string(predictionsJSON), string(task.AnalysisDecision),
-				task.AnalysisRowID, task.AnalysisRowVersion, task.AnalysisAudioHash,
+				task.AnalysisRowID, task.AnalysisRowVersion, task.AnalysisAudioHash, harmonicsParam,
 			)
 			if execErr == nil {
 				rows, rowsErr := result.RowsAffected()
@@ -395,6 +402,7 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 				string(metaJSON),
 				string(featuresJSON),
 				string(predictionsJSON),
+				harmonicsParam,
 			)
 
 			if execErr == nil {
@@ -419,7 +427,7 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 	}
 
 	// 2. PostgreSQL 未接続または書き込み失敗時のローカル SQLite DLQ フォールバック (Safety Guard)
-	dlqErr := d.saveToSQLiteDLQ(payload.TrackHash, task, filename, metaJSON, featuresJSON, predictionsJSON)
+	dlqErr := d.saveToSQLiteDLQ(payload.TrackHash, task, filename, metaJSON, featuresJSON, predictionsJSON, payload.HarmonicsJSON)
 	if dlqErr != nil {
 		d.LogError("[DirectIngest] Critical: DLQ fallback also failed for %s: %v", payload.TrackHash, dlqErr)
 		return IngestResult{
@@ -436,7 +444,7 @@ func (d *Dispatcher) UpsertTrackDirectly(ctx context.Context, payload IngestPayl
 }
 
 // saveToSQLiteDLQ は PostgreSQL 接続不能時にローカル SQLite へ解析結果を退避する不変保護射ですわ。
-func (d *Dispatcher) saveToSQLiteDLQ(trackHash string, task TaskPayload, filename string, meta, features, predictions []byte) error {
+func (d *Dispatcher) saveToSQLiteDLQ(trackHash string, task TaskPayload, filename string, meta, features, predictions, harmonics []byte) error {
 	parentDir := findProjectRoot()
 	dlqPath := filepath.Join(parentDir, "send_failed.db")
 
@@ -462,17 +470,25 @@ func (d *Dispatcher) saveToSQLiteDLQ(trackHash string, task TaskPayload, filenam
 			meta JSON,
 			features JSON,
 			predictions JSON,
+			harmonics JSON,
 			failed_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`
 	if _, err := dlqDB.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("failed to create DLQ schema: %w", err)
 	}
+	// 既存 DLQ DB に対する後方互換マイグレーション（列が既にあれば無視）
+	_, _ = dlqDB.ExecContext(ctx, `ALTER TABLE failed_payloads ADD COLUMN harmonics JSON;`)
+
+	var harmonicsVal interface{}
+	if len(harmonics) > 0 && string(harmonics) != "null" {
+		harmonicsVal = string(harmonics)
+	}
 
 	insertSQL := `
 		INSERT OR REPLACE INTO failed_payloads (
-			audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+			audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, harmonics
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`
 	_, err = dlqDB.ExecContext(
 		ctx,
@@ -488,6 +504,7 @@ func (d *Dispatcher) saveToSQLiteDLQ(trackHash string, task TaskPayload, filenam
 		string(meta),
 		string(features),
 		string(predictions),
+		harmonicsVal,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to insert payload into DLQ: %w", err)

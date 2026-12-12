@@ -17,7 +17,7 @@ from .types import EssentiaFeatures
 
 
 def _calc_chord_sequence(ctx: AudioContext) -> list[str]:
-    """12Dクロマと24コードのピアソン相関から32フレームのコード名時系列を生成しますわ！"""
+    """12Dクロマを32区間に集約し、24コードとのコサイン類似度から32要素のコード名時系列を生成しますわ！"""
     if ctx.source not in ("mix", "bass", "vocal", "piano", "guitar", "other"):
         return ["C" for _ in range(FIXED_SEQ_FRAMES)]
 
@@ -31,40 +31,32 @@ def _calc_chord_sequence(ctx: AudioContext) -> list[str]:
             dict[str, list[str]], CHORDS_DIC["chords_dic"]
         )
         chord_names: list[str] = sorted(chords_dic.keys())
-        chord_vectors: list[np.ndarray] = []
-        for cn in chord_names:
-            notes_in_chord = chords_dic[cn]
-            vec = np.zeros(12)
-            for n in notes_in_chord:
-                idx = NOTES.index(n)
-                vec[idx] = 1.0
-            chord_vectors.append(vec)
+        chord_mat = np.zeros((len(chord_names), 12), dtype=np.float64)
+        for i, cn in enumerate(chord_names):
+            for n in chords_dic[cn]:
+                chord_mat[i, NOTES.index(n)] = 1.0
+            norm = np.linalg.norm(chord_mat[i])
+            if norm > 1e-10:
+                chord_mat[i] /= norm
 
         chroma_norm = chroma_cqt / (
             np.max(np.abs(chroma_cqt), axis=0, keepdims=True) + 1e-10
         )
-        frame_chords: list[str] = []
-        for t in range(T_len):
-            frame_vec = cast(np.ndarray, chroma_norm[:, t])
-            best_corr = -2.0
-            best_chord = "C"
-            for cv, cn in zip(chord_vectors, chord_names):
-                corr = float(
-                    np.dot(frame_vec, cv)
-                    / (np.linalg.norm(frame_vec) * np.linalg.norm(cv) + 1e-10)
-                )
-                if corr > best_corr:
-                    best_corr = corr
-                    best_chord = cn
-            frame_chords.append(best_chord)
 
-        chord_seq = _resample_to_fixed_frames(
-            np.array([chord_names.index(c) for c in frame_chords])
-        )
+        # カテゴリ番号の線形補間(np.interp)は存在しないコードを捏造するため廃止し、
+        # FIXED_SEQ_FRAMES 区間ごとの平均クロマに対する最近傍コードで集約する。
+        edges = np.linspace(0, T_len, FIXED_SEQ_FRAMES + 1)
         result: list[str] = []
-        for idx in chord_seq:
-            idx_int = int(round(float(idx))) % len(chord_names)
-            result.append(chord_names[idx_int])
+        for seg_idx in range(FIXED_SEQ_FRAMES):
+            s = int(edges[seg_idx])
+            e = max(s + 1, int(edges[seg_idx + 1]))
+            seg_chroma = np.mean(chroma_norm[:, s:min(e, T_len)], axis=1)
+            seg_norm = float(np.linalg.norm(seg_chroma))
+            if seg_norm <= 1e-10:
+                result.append(result[-1] if result else "C")
+                continue
+            sims = chord_mat @ (seg_chroma / seg_norm)
+            result.append(chord_names[int(np.argmax(sims))])
         return result[:FIXED_SEQ_FRAMES]
 
     except Exception as e:

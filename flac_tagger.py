@@ -212,9 +212,16 @@ def build_harmonics_tags(harmonics_data: dict | None, prefix: str = "") -> dict[
         ("harmonic_entropy", "HARMONIC_ENTROPY"),
         ("harmonic_rhythm", "HARMONIC_RHYTHM"),
         ("modal_mixture_rate", "MODAL_MIXTURE_RATE"),
+        ("secondary_dominant_rate", "SECONDARY_DOMINANT_RATE"),
+        ("tonicization_rate", "TONICIZATION_RATE"),
         ("modulation_density", "MODULATION_DENSITY"),
         ("loop_coverage", "LOOP_COVERAGE"),
+        ("seventh_chord_rate", "SEVENTH_CHORD_RATE"),
+        ("tension_rate", "TENSION_RATE"),
+        ("slash_chord_rate", "SLASH_CHORD_RATE"),
+        ("passing_chord_rate", "PASSING_CHORD_RATE"),
         ("tonal_tension_mean", "TONAL_TENSION"),
+        ("voicing_spread_mean", "VOICING_SPREAD"),
         ("melodic_ic", "MELODIC_IC"),
         ("voice_leading_proxy", "VOICE_LEADING"),
     ]
@@ -223,6 +230,47 @@ def build_harmonics_tags(harmonics_data: dict | None, prefix: str = "") -> dict[
         val = summary.get(src_key)
         if val is not None:
             tags[f"{p}{tag_name}"] = _safe_float_str(val)
+    return tags
+
+
+def build_stereo_tags(stereo_data: dict | None, prefix: str = "") -> dict[str, str]:
+    """ステレオ音場解析 (M/S, 相関, L/R偏差, IPD, ITD, モノラル互換) から VorbisComment タグ辞書を生成する。"""
+    if not isinstance(stereo_data, dict) or not stereo_data:
+        return {}
+    p = f"{prefix}_" if prefix else ""
+    tags: dict[str, str] = {}
+
+    if "lr_rms_balance_db" in stereo_data:
+        tags[f"{p}STEREO_LR_BALANCE_DB"] = _safe_float_str(stereo_data["lr_rms_balance_db"])
+    if "lr_pan_index" in stereo_data:
+        tags[f"{p}STEREO_PAN_INDEX"] = _safe_float_str(stereo_data["lr_pan_index"])
+
+    corr = stereo_data.get("lr_correlation")
+    if isinstance(corr, dict):
+        if "mean" in corr:
+            tags[f"{p}STEREO_CORRELATION"] = _safe_float_str(corr["mean"])
+        if "neg_ratio" in corr:
+            tags[f"{p}STEREO_NEG_CORR_RATIO"] = _safe_float_str(corr["neg_ratio"])
+
+    ms = stereo_data.get("ms_energy")
+    if isinstance(ms, dict):
+        if "width_ratio" in ms:
+            tags[f"{p}STEREO_WIDTH"] = _safe_float_str(ms["width_ratio"])
+        if "side_to_mid_db" in ms:
+            tags[f"{p}STEREO_SIDE_TO_MID_DB"] = _safe_float_str(ms["side_to_mid_db"])
+
+    ipd = stereo_data.get("ipd")
+    if isinstance(ipd, dict) and "mean_deg" in ipd:
+        tags[f"{p}STEREO_IPD_DEG"] = _safe_float_str(ipd["mean_deg"])
+
+    itd = stereo_data.get("itd")
+    if isinstance(itd, dict) and "delay_ms" in itd:
+        tags[f"{p}STEREO_ITD_MS"] = _safe_float_str(itd["delay_ms"])
+
+    mono = stereo_data.get("mono_compatibility")
+    if isinstance(mono, dict) and "mono_loss_db" in mono:
+        tags[f"{p}STEREO_MONO_LOSS_DB"] = _safe_float_str(mono["mono_loss_db"])
+
     return tags
 
 
@@ -274,6 +322,9 @@ def build_flac_tags(
 def _build_single_stem_tags(librosa_data: dict, essentia_data: dict, tensor_data: dict, prefix: str = "") -> dict[str, str]:
     p = f"{prefix}_" if prefix else ""
     tags: dict[str, str] = {}
+
+    if isinstance(librosa_data.get("stereo"), dict):
+        tags.update(build_stereo_tags(librosa_data["stereo"], prefix=prefix))
 
     scalars = librosa_data.get("scalars", {})
     if not scalars and "features" in librosa_data:
@@ -552,6 +603,7 @@ def main():
     parser.add_argument("--json-path", required=True, help="Librosa JSON path")
     parser.add_argument("--predictions-json-path", required=False, default="", help="Essentia JSON path")
     parser.add_argument("--tensor-json-path", required=False, default="", help="Tensor JSON path")
+    parser.add_argument("--harmonics-json-path", required=False, default="", help="Harmonics JSON path (v2.1/v2.2)")
     parser.add_argument("--prefix", required=False, default="", help="Optional prefix for CUE tracks")
     parser.add_argument("--force", action="store_true", help="Force overwrite all tags even if present")
     args = parser.parse_args()
@@ -568,9 +620,11 @@ def main():
             with open(path, "r", encoding="utf-8") as f:
                 return json.load(f)
 
+        harmonics_input = read_input(args.harmonics_json_path) if args.harmonics_json_path else None
         expected_tags = build_flac_tags(
             read_input(args.json_path), read_input(args.predictions_json_path),
-            read_input(args.tensor_json_path), prefix=args.prefix
+            read_input(args.tensor_json_path), prefix=args.prefix,
+            harmonics_data=harmonics_input,
         )
     except (OSError, ValueError, TypeError, AttributeError) as e:
         logger.error("タグ入力の読込・変換に失敗しました: %s", e)

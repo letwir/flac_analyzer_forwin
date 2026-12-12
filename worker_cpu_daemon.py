@@ -17,6 +17,7 @@ import numpy as np
 import shm_interop
 from analyzer import AudioContext, extract_mel_patches, librosa_extractor, run_essentia_serialized
 from analyzer.config_generator import load_analyzer_toml
+from analyzer.harmonics_pipeline import extract_harmonics_from_stems
 
 
 def setup_logger() -> None:
@@ -79,6 +80,29 @@ def handle_extract_cpu(payload: dict[str, Any], essentia_models: dict) -> dict[s
     return {"status": "success", "librosa": _nest_stem_features(extracted_librosa), "essentia": extracted_essentia, "profile": {"cpu_total_sec": time.perf_counter() - started, "librosa_sec": librosa_sec, "essentia_sec": essentia_sec}}
 
 
+def handle_extract_harmonics(payload: dict[str, Any]) -> dict[str, Any]:
+    """全ステム（または mix 単体）を CPU のみ（VRAM 0 MB）で読み込み、v2.2 harmonics JSON を生成する。"""
+    sr = int(payload["sr"])
+    stems_info: dict[str, Any] = payload.get("stems", {})
+    started = time.perf_counter()
+    opened: list[tuple[Any, np.ndarray]] = []
+    stems_audio: dict[str, np.ndarray] = {}
+    try:
+        for stem_name, info in stems_info.items():
+            shm, y_np = _open_stem_samples(info)
+            opened.append((shm, y_np))
+            stems_audio[stem_name] = y_np
+        harmonics_payload = extract_harmonics_from_stems(stems_audio=stems_audio, sr=sr)
+    finally:
+        for shm, y_np in opened:
+            _close_stem_samples(shm, y_np)
+    return {
+        "status": "success",
+        "harmonics": harmonics_payload,
+        "profile": {"harmonics_sec": time.perf_counter() - started},
+    }
+
+
 def main() -> None:
     setup_logger()
     try:
@@ -102,8 +126,12 @@ def main() -> None:
                 response = handle_extract_cpu(req["payload"], essentia_models)
                 response["id"] = req.get("id", "unknown")
                 task_count += 1
+            elif req.get("action") == "extract_harmonics":
+                response = handle_extract_harmonics(req["payload"])
+                response["id"] = req.get("id", "unknown")
+                task_count += 1
             else:
-                response = {"id": req.get("id", "unknown"), "status": "error", "error": "CPU daemon only accepts extract_cpu"}
+                response = {"id": req.get("id", "unknown"), "status": "error", "error": "CPU daemon only accepts extract_cpu or extract_harmonics"}
         except Exception as exc:
             logging.exception("request failed: %s", exc)
             response = {"id": req.get("id", "unknown") if "req" in locals() else "unknown", "status": "error", "error": str(exc), "traceback": traceback.format_exc()}

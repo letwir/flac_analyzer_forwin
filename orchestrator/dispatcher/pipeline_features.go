@@ -14,9 +14,10 @@ import (
 // FeatureOutputs encapsulates serialized JSON outputs from worker daemon.
 // Its shape remains compatible with the legacy extract_all response.
 type FeatureOutputs struct {
-	LibOut    string
-	TensorOut string
-	EssOut    string
+	LibOut       string
+	TensorOut    string
+	EssOut       string
+	HarmonicsOut string
 }
 
 type featureLaneFunc func(context.Context) (*DaemonResponse, error)
@@ -247,5 +248,104 @@ func (d *Dispatcher) executeFeaturesStage(
 		return nil, err
 	}
 	d.recordFeatureLaneStats(start, cpuResp, gpuResp)
-	return joinFeatureLaneResponses(cpuResp, gpuResp)
+	outputs, err := joinFeatureLaneResponses(cpuResp, gpuResp)
+	if err != nil {
+		return nil, err
+	}
+	harmOut, harmErr := d.executeHarmonicsStage(ctx, demucsSR, trackHash, demucsStems)
+	if harmErr != nil {
+		return nil, harmErr
+	}
+	outputs.HarmonicsOut = harmOut
+	return outputs, nil
+}
+
+// executeHarmonicsStage runs v2.2 harmonics extraction on a CPU daemon (0 MB VRAM)
+// while all stem SHM/disk handles are still open.
+func (d *Dispatcher) executeHarmonicsStage(
+	ctx context.Context,
+	demucsSR int,
+	trackHash string,
+	demucsStems map[string]StemInfo,
+) (string, error) {
+	if d.cpuDaemonPool == nil || len(demucsStems) == 0 {
+		return "", nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("harmonics stage cancelled before acquire: %w", err)
+	}
+	client, err := d.cpuDaemonPool.Acquire(ctx)
+	if err != nil {
+		return "", fmt.Errorf("acquire CPU daemon for harmonics: %w", err)
+	}
+	defer d.cpuDaemonPool.Release(client)
+
+	resp, err := client.ExtractHarmonics(ctx, ExtractAllPayload{
+		SR:        demucsSR,
+		TrackHash: trackHash,
+		Stems:     demucsStems,
+	})
+	if err != nil {
+		return "", fmt.Errorf("extract harmonics failed: %w", err)
+	}
+	if resp == nil || len(resp.Harmonics) == 0 {
+		return "", nil
+	}
+	harmBytes, err := json.Marshal(resp.Harmonics)
+	if err != nil {
+		return "", fmt.Errorf("marshal harmonics JSON: %w", err)
+	}
+	if d.statsTracker != nil && resp.Profile != nil {
+		if sec, ok := resp.Profile["harmonics_sec"]; ok {
+			d.statsTracker.RecordPythonStepDuration("harmonics", "extract", sec)
+		}
+	}
+	return string(harmBytes), nil
+}
+
+// mergeStereoIntoLibrosaJSON injects per-stem stereo spatial metrics (computed
+// before mono downmix in demucs_daemon/models.py with zero extra SHM) into the
+// serialized Librosa features JSON under mix.stereo and demucs.<stem>.stereo.
+func mergeStereoIntoLibrosaJSON(libOut string, stereo map[string]map[string]interface{}) (string, error) {
+	if len(stereo) == 0 || libOut == "" {
+		return libOut, nil
+	}
+	var root map[string]interface{}
+	if err := json.Unmarshal([]byte(libOut), &root); err != nil {
+		return "", fmt.Errorf("unmarshal librosa JSON for stereo merge: %w", err)
+	}
+	target := root
+	if nested, ok := root["features"].(map[string]interface{}); ok {
+		target = nested
+	}
+	for stemName, stereoMetrics := range stereo {
+		if len(stereoMetrics) == 0 {
+			continue
+		}
+		if stemName == "mix" {
+			mixMap, ok := target["mix"].(map[string]interface{})
+			if !ok {
+				mixMap = make(map[string]interface{})
+				target["mix"] = mixMap
+			}
+			mixMap["stereo"] = stereoMetrics
+			continue
+		}
+		demucsMap, ok := target["demucs"].(map[string]interface{})
+		if !ok {
+			demucsMap = make(map[string]interface{})
+			target["demucs"] = demucsMap
+		}
+		stemMap, ok := demucsMap[stemName].(map[string]interface{})
+		if !ok {
+			stemMap = make(map[string]interface{})
+			demucsMap[stemName] = stemMap
+		}
+		stemMap["stereo"] = stereoMetrics
+	}
+	merged, err := json.Marshal(root)
+	if err != nil {
+		return "", fmt.Errorf("marshal librosa JSON after stereo merge: %w", err)
+	}
+	return string(merged), nil
 }

@@ -42,10 +42,13 @@ def test_e2e_harmonics_pipeline_and_tagger():
         bass_f0_hz=bass_f0,
     )
 
-    assert payload["schema_version"] == "1.0"
+    assert payload["schema_version"] == "2.0"
     assert payload["source"] == "other+bass"
+    assert payload["beat_count"] == 32
     assert len(payload["beat_chords"]) == 32
+    assert "passing_chords" in payload
     assert len(payload["sections"]) >= 1
+    assert "chord_progression_preview" in payload["sections"][0]
     assert len(payload["solos"]) == 1
     assert payload["solos"][0]["lead_stem"] == "other"
 

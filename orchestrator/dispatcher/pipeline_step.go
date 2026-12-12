@@ -3,6 +3,7 @@
 package dispatcher
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,6 +144,21 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 			d.failTask(task, featErr.Error())
 			return
 		}
+	} else if feats.HarmonicsOut == "" && len(demucsStems) > 0 && d.cpuDaemonPool != nil {
+		timeoutDur := ComputeAdaptiveTimeoutPure(
+			task,
+			currentCfg.FeatureExtractTimeoutSec,
+			currentCfg.AdaptiveTimeoutRatio,
+			currentCfg.MaxAdaptiveTimeoutSec,
+		)
+		harmCtx, harmCancel := context.WithTimeout(d.currentExecutionContext(), timeoutDur)
+		harmOut, harmErr := d.executeHarmonicsStage(harmCtx, demucsSR, trackHash, demucsStems)
+		harmCancel()
+		if harmErr != nil {
+			d.failTask(task, harmErr.Error())
+			return
+		}
+		feats.HarmonicsOut = harmOut
 	}
 	// Feature extraction has closed its read handles, so release the producer
 	// mappings before tagging and ingestion continue.
@@ -166,11 +182,12 @@ func (d *Dispatcher) executeTaskPipelineWithMode(id int, task TaskPayload, synch
 
 	// 5. Decoupled Asynchronous DB Ingestion
 	ingestPayload := IngestPayload{
-		TrackHash:    trackHash,
-		Task:         task,
-		LibrosaJSON:  json.RawMessage(feats.LibOut),
-		EssentiaJSON: json.RawMessage(feats.EssOut),
-		TensorJSON:   json.RawMessage(feats.TensorOut),
+		TrackHash:     trackHash,
+		Task:          task,
+		LibrosaJSON:   json.RawMessage(feats.LibOut),
+		EssentiaJSON:  json.RawMessage(feats.EssOut),
+		TensorJSON:    json.RawMessage(feats.TensorOut),
+		HarmonicsJSON: json.RawMessage(feats.HarmonicsOut),
 	}
 
 	if synchronousIngest {

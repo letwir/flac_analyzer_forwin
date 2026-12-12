@@ -84,6 +84,8 @@ def handle_decode_mix(payload: dict[str, Any]) -> dict[str, Any]:
         flac_path, start_sample, end_sample, handle.sample_rate, handle.channels
     )
     data = np.ascontiguousarray(y.T, dtype=np.float32)
+    from analyzer.stereo_spatial import extract_stereo_features
+    stereo_map = {"mix": extract_stereo_features(data, handle.sample_rate)}
     file_size = os.path.getsize(flac_path) if os.path.exists(flac_path) else 0
     storage_mode = payload.get("storage_mode", "shm")
     if storage_mode == "disk":
@@ -100,7 +102,7 @@ def handle_decode_mix(payload: dict[str, Any]) -> dict[str, Any]:
     info.update({"shape": list(data.shape), "dtype": str(data.dtype), "file_size": file_size})
     return {
         "status": "success", "audio_hash": md5_hash, "sr": handle.sample_rate,
-        "stems": {"mix": info}, "profile": {"decode": time.perf_counter() - started},
+        "stems": {"mix": info}, "stereo": stereo_map, "profile": {"decode": time.perf_counter() - started},
     }
 
 def handleSeparateTaskHeavy(payload: dict[str, Any], separator: Any, emit_stem_ready=None) -> dict[str, Any]:
@@ -218,6 +220,7 @@ def handleSeparateTaskHeavy(payload: dict[str, Any], separator: Any, emit_stem_r
         "audio_hash": md5_hash,
         "sr": sr,
         "stems": stems_meta,
+        "stereo": getattr(stem_context, "stereo", {}),
         "profile": {
             "decode": decode_duration,
             "inference": inference_duration,

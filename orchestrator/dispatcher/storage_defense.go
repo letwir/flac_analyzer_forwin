@@ -34,8 +34,9 @@ func cleanupQueueFiles(queueDir, trackHash, baseName string) {
 	outName := fmt.Sprintf("%s_%s.json", trackHash, baseName)
 	outNameEss := fmt.Sprintf("%s_%s_essentia.json", trackHash, baseName)
 	outNameTensor := fmt.Sprintf("%s_%s_tensor.json", trackHash, baseName)
+	outNameHarmonics := fmt.Sprintf("%s_%s_harmonics.json", trackHash, baseName)
 
-	for _, name := range []string{outName, outNameEss, outNameTensor} {
+	for _, name := range []string{outName, outNameEss, outNameTensor, outNameHarmonics} {
 		p := filepath.Join(queueDir, name)
 		if _, err := os.Stat(p); err == nil {
 			_ = os.Remove(p)

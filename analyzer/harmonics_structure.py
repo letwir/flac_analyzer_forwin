@@ -193,3 +193,79 @@ def detect_solo_sections(
             )
 
     return solos
+
+
+def enrich_sections_with_harmonics(
+    sections: list[dict[str, Any]],
+    beat_chords: list[dict[str, Any]],
+    passing_chords: list[dict[str, Any]] | None = None,
+    max_preview_chords: int = 16,
+) -> list[dict[str, Any]]:
+    """
+    各セクションへ和声・ボイシング・コード進行プレビュー要約を付与し、
+    LLM がセクション単位で楽曲展開を「聴く」ように把握できる構造にする。
+    """
+    from collections import Counter
+    from .harmonics_chords import SEVENTH_QUALITIES
+
+    if not sections or not beat_chords:
+        return sections
+
+    n_beats = len(beat_chords)
+    passing_list = passing_chords or []
+
+    for sec in sections:
+        s = max(0, int(sec.get("start_beat", 0)))
+        e = min(n_beats, int(sec.get("end_beat", n_beats)))
+        if e <= s:
+            continue
+        seg = beat_chords[s:e]
+        seg_len = len(seg)
+
+        keys = [str(b.get("local_key", "C:maj")) for b in seg]
+        dom_key = Counter(keys).most_common(1)[0][0]
+
+        surprises = [float(b.get("surprise_idyom", 0.0)) for b in seg]
+        tensions = [float(b.get("tonal_tension", 0.0)) for b in seg]
+        seventh_cnt = sum(1 for b in seg if str(b.get("quality", "")) in SEVENTH_QUALITIES)
+        slash_cnt = sum(1 for b in seg if bool(b.get("is_slash")))
+        sec_dom_cnt = sum(1 for b in seg if bool(b.get("secondary_function")))
+        pass_cnt = sum(
+            1 for p in passing_list if s <= float(p.get("beat_pos", -1.0)) < e
+        )
+
+        # 連続重複を除いたコード進行プレビュー (chord_full 優先)
+        preview: list[str] = []
+        for b in seg:
+            cf = str(b.get("chord_full", b.get("chord", "")))
+            if not cf:
+                continue
+            if not preview or preview[-1] != cf:
+                preview.append(cf)
+                if len(preview) >= max_preview_chords:
+                    break
+
+        sec["dominant_key"] = dom_key
+        sec["mean_surprise"] = round(float(np.mean(surprises)), 4)
+        sec["mean_tension"] = round(float(np.mean(tensions)), 4)
+        sec["seventh_chord_rate"] = round(seventh_cnt / seg_len, 4)
+        sec["slash_chord_rate"] = round(slash_cnt / seg_len, 4)
+        sec["secondary_dominant_rate"] = round(sec_dom_cnt / seg_len, 4)
+        sec["passing_chord_count"] = pass_cnt
+        sec["chord_progression_preview"] = preview
+
+        voicings = [
+            b["voicing"]
+            for b in seg
+            if isinstance(b.get("voicing"), dict)
+            and float(b["voicing"].get("pitch_centroid_midi", 0.0)) > 0.0
+        ]
+        if voicings:
+            sec["voicing_spread_mean"] = round(
+                float(np.mean([v["voicing_spread_semitones"] for v in voicings])), 4
+            )
+            sec["pitch_centroid_midi_mean"] = round(
+                float(np.mean([v["pitch_centroid_midi"] for v in voicings])), 2
+            )
+
+    return sections

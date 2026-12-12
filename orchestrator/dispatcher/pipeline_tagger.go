@@ -23,6 +23,7 @@ func (d *Dispatcher) executeTaggerStage(
 	outName := fmt.Sprintf("%s_%s.json", trackHash, baseName)
 	outNameEss := fmt.Sprintf("%s_%s_essentia.json", trackHash, baseName)
 	outNameTensor := fmt.Sprintf("%s_%s_tensor.json", trackHash, baseName)
+	outNameHarmonics := fmt.Sprintf("%s_%s_harmonics.json", trackHash, baseName)
 
 	parentDir := findProjectRoot()
 	queueDir := d.GetConfig().QueueDir
@@ -49,6 +50,7 @@ func (d *Dispatcher) executeTaggerStage(
 	outPath := filepath.Join(queueDir, outName)
 	outPathEss := filepath.Join(queueDir, outNameEss)
 	outPathTensor := filepath.Join(queueDir, outNameTensor)
+	outPathHarmonics := filepath.Join(queueDir, outNameHarmonics)
 
 	defer cleanupQueueFiles(queueDir, trackHash, baseName)
 
@@ -67,6 +69,12 @@ func (d *Dispatcher) executeTaggerStage(
 		"--json-path", outPath,
 		"--predictions-json-path", outPathEss,
 		"--tensor-json-path", outPathTensor,
+	}
+	if feats.HarmonicsOut != "" {
+		if err := os.WriteFile(outPathHarmonics, []byte(feats.HarmonicsOut), 0644); err != nil {
+			return fmt.Errorf("failed to write Harmonics JSON: %w", err)
+		}
+		taggerArgs = append(taggerArgs, "--harmonics-json-path", outPathHarmonics)
 	}
 	if task.TrackNumber > 0 {
 		taggerArgs = append(taggerArgs, "--prefix", fmt.Sprintf("CUE_TRACK%02d", task.TrackNumber))

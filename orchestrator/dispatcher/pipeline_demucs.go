@@ -558,6 +558,14 @@ func (d *Dispatcher) executeDemucsStage(
 		closeArenaOnError()
 		return "", 0, nil, nil, nil, fmt.Errorf("join stem wavefront features: %w", err)
 	}
+	if len(sepResp.Stereo) > 0 {
+		mergedLib, mergeErr := mergeStereoIntoLibrosaJSON(joinedFeatures.LibOut, sepResp.Stereo)
+		if mergeErr != nil {
+			closeArenaOnError()
+			return "", 0, nil, nil, nil, fmt.Errorf("merge stereo features: %w", mergeErr)
+		}
+		joinedFeatures.LibOut = mergedLib
+	}
 	d.recordFeatureLaneStats(demucsStageStart, cpuResp, gpuResp)
 
 	if d.statsTracker != nil && sepResp.Profile != nil {
@@ -637,6 +645,14 @@ func (d *Dispatcher) executeMixOnlyStage(id int, task TaskPayload, storageMode S
 	if err != nil {
 		closeOnError()
 		return "", nil, nil, err
+	}
+	if len(response.Stereo) > 0 {
+		mergedLib, mergeErr := mergeStereoIntoLibrosaJSON(features.LibOut, response.Stereo)
+		if mergeErr != nil {
+			closeOnError()
+			return "", nil, nil, fmt.Errorf("merge mix stereo features: %w", mergeErr)
+		}
+		features.LibOut = mergedLib
 	}
 	return response.AudioHash, features, arenaSet, nil
 }

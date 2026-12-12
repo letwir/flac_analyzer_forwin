@@ -87,6 +87,7 @@ type DaemonResponse struct {
 	Librosa   map[string]interface{} `json:"librosa,omitempty"`
 	Tensor    map[string]interface{} `json:"tensor,omitempty"`
 	Essentia  map[string]interface{} `json:"essentia,omitempty"`
+	Harmonics map[string]interface{} `json:"harmonics,omitempty"`
 	Profile   map[string]float64     `json:"profile,omitempty"`
 }
 
@@ -268,6 +269,11 @@ func (c *WorkerDaemonClient) ExtractCPU(ctx context.Context, payload ExtractAllP
 // ExtractGPU sends the bounded Tensor lane to a worker daemon.
 func (c *WorkerDaemonClient) ExtractGPU(ctx context.Context, payload ExtractAllPayload) (*DaemonResponse, error) {
 	return c.extract(ctx, "extract_gpu", payload)
+}
+
+// ExtractHarmonics runs the CPU-only (0 MB VRAM) v2.2 harmonics analysis over available stems.
+func (c *WorkerDaemonClient) ExtractHarmonics(ctx context.Context, payload ExtractAllPayload) (*DaemonResponse, error) {
+	return c.extract(ctx, "extract_harmonics", payload)
 }
 
 // CleanupGPU sends the cleanup_gpu request to worker_daemon.py
