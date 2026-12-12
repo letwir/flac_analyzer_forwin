@@ -93,33 +93,38 @@ logger = logging.getLogger("analyzer.librosa_dsp")
 # HNR / NAP 計算ヘルパー (Single Source of Truth)
 # ─────────────────────────────────────────────
 def _calc_hnr_nap(ctx: AudioContext) -> float:
-    """Wiener-Khinchin 定理に基づく正規化自己相関ピーク (NAP, 0.0〜1.0) を算出しますわ！"""
+    """Wiener-Khinchin 定理に基づく正規化自己相関ピーク (NAP, 0.0〜1.0) を純 NumPy FFT (O(N log N)) で算出しますわ！
+    CPU デーモンに torch を引き込まず、tensor_dsp.calc_hnr_nap_tensor と数学的に同一の 2N ゼロパディング線形自己相関を使用します。
+    """
     if ctx.y is None or len(ctx.y) == 0:
         return 0.0
 
-    try:
-        import torch
-        from .tensor_dsp import calc_hnr_nap_tensor
-        y_t = torch.from_numpy(ctx.y)
-        nap_val, _ = calc_hnr_nap_tensor(y_t, ctx.sr)
-        return nap_val
-    except Exception:
-        # 安全フォールバック (NumPy correlate)
-        r = np.correlate(ctx.y, ctx.y, mode="full")
-        r = r[len(r) // 2 :]
-        r0 = float(r[0])
-        if r0 < 1e-9:
-            return 0.0
-        norm_r = r / r0
-        min_lag = int(ctx.sr / 500) if ctx.sr > 0 else 44
-        max_lag = int(ctx.sr / 50) if ctx.sr > 0 else 441
-        if len(norm_r) <= min_lag:
-            return 0.0
-        search_r = norm_r[min_lag : min(len(norm_r), max_lag)]
-        if len(search_r) == 0:
-            return 0.0
-        nap_val = float(np.max(search_r))
-        return float(np.clip(nap_val, 0.0, 1.0))
+    y = np.asarray(ctx.y, dtype=np.float32)
+    n_samples = y.shape[-1]
+    if n_samples == 0:
+        return 0.0
+
+    # 2N 以上の最小 2 の累乗長で線形自己相関 (Wiener-Khinchin)
+    n_fft = 1 << (2 * n_samples - 1).bit_length()
+    yf = np.fft.rfft(y, n=n_fft)
+    psd = np.abs(yf) ** 2
+    r = np.fft.irfft(psd, n=n_fft)[..., :n_samples]
+    if r.ndim > 1:
+        r = r.mean(axis=tuple(range(r.ndim - 1)))
+
+    r0 = float(r[0])
+    if r0 < 1e-9 or not np.isfinite(r0):
+        return 0.0
+
+    min_lag = int(ctx.sr / 500) if ctx.sr > 0 else 44
+    max_lag = int(ctx.sr / 50) if ctx.sr > 0 else 441
+    if n_samples <= min_lag:
+        return 0.0
+    search_r = r[min_lag : min(n_samples, max_lag)]
+    if search_r.size == 0:
+        return 0.0
+    nap_val = float(np.max(search_r) / r0)
+    return float(np.clip(nap_val, 0.0, 1.0))
 
 
 def _calc_hnr_db(nap: float) -> float:

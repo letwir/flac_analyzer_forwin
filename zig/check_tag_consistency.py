@@ -155,16 +155,37 @@ def build_expected_tags_for_rows(file_rows: list[tuple]) -> dict[str, str]:
         tensor_feats = {}
         if isinstance(features, dict):
             mix_feat = features.get("mix", {})
+            demucs_feat = features.get("demucs", {})
             if isinstance(mix_feat, dict):
                 scalars = mix_feat.get("scalars", {})
                 if not essentia_data and "predictions" in mix_feat:
                     essentia_data = {"predictions": mix_feat["predictions"]}
-                for k, v in mix_feat.items():
-                    if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics"):
-                        tensor_feats[k] = v
-                librosa_data = {"scalars": scalars}
+                mix_tensor = {
+                    k: v for k, v in mix_feat.items()
+                    if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics")
+                }
+                mix_lib = {"scalars": scalars}
                 if isinstance(mix_feat.get("stereo"), dict):
-                    librosa_data["stereo"] = mix_feat["stereo"]
+                    mix_lib["stereo"] = mix_feat["stereo"]
+                librosa_data["mix"] = mix_lib
+                tensor_feats["mix"] = mix_tensor
+
+            if isinstance(demucs_feat, dict) and demucs_feat:
+                demucs_lib = {}
+                demucs_ten = {}
+                for stem_name, stem_obj in demucs_feat.items():
+                    if not isinstance(stem_obj, dict):
+                        continue
+                    s_lib = {"scalars": stem_obj.get("scalars", {})}
+                    if isinstance(stem_obj.get("stereo"), dict):
+                        s_lib["stereo"] = stem_obj["stereo"]
+                    demucs_lib[stem_name] = s_lib
+                    demucs_ten[stem_name] = {
+                        k: v for k, v in stem_obj.items()
+                        if k not in ("source", "scalars", "sequences", "predictions", "stereo", "harmonics")
+                    }
+                librosa_data["demucs"] = demucs_lib
+                tensor_feats["demucs"] = demucs_ten
 
         harmonics_data = harmonics if isinstance(harmonics, dict) else None
         tr_tags = build_flac_tags(

@@ -83,9 +83,10 @@ def handle_decode_mix(payload: dict[str, Any]) -> dict[str, Any]:
     y, md5_hash = process_slice_with_seq_safety(
         flac_path, start_sample, end_sample, handle.sample_rate, handle.channels
     )
+    decoded_sr = 44100  # process_slice_with_seq_safety always resamples to 44.1 kHz
     data = np.ascontiguousarray(y.T, dtype=np.float32)
     from analyzer.stereo_spatial import extract_stereo_features
-    stereo_map = {"mix": extract_stereo_features(data, handle.sample_rate)}
+    stereo_map = {"mix": extract_stereo_features(data, decoded_sr)}
     file_size = os.path.getsize(flac_path) if os.path.exists(flac_path) else 0
     storage_mode = payload.get("storage_mode", "shm")
     if storage_mode == "disk":
@@ -101,7 +102,7 @@ def handle_decode_mix(payload: dict[str, Any]) -> dict[str, Any]:
         info = {"storage_type": "shm", "shm_tag": tag}
     info.update({"shape": list(data.shape), "dtype": str(data.dtype), "file_size": file_size})
     return {
-        "status": "success", "audio_hash": md5_hash, "sr": handle.sample_rate,
+        "status": "success", "audio_hash": md5_hash, "sr": decoded_sr,
         "stems": {"mix": info}, "stereo": stereo_map, "profile": {"decode": time.perf_counter() - started},
     }
 

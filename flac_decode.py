@@ -584,21 +584,45 @@ def process_slice_with_seq_safety(
         return audio_44100, final_md5
 
     except Exception:
-        # flac CLI ストリーミングがシークエラー等で失敗した場合は soundfile で確実に読み込み
-        import soundfile as sf
-        with sf.SoundFile(filepath) as f:
-            total = len(f)
-            actual_start = max(0, min(start_sample, total))
-            actual_end = max(actual_start, min(end_sample, total))
-            f.seek(actual_start)
-            frames = actual_end - actual_start
-            chunk_float = f.read(frames=frames, dtype="float32", always_2d=True)
-            sr_read = f.samplerate
+        # flac CLI ストリーミングがシークエラー等で失敗した場合は soundfile で確実に読み込み、
+        # FLAC STREAMINFO / WAV PCM バイト列と一致するリトルエンディアン整数 PCM で MD5 を計算する。
+        return decode_slice_soundfile_pcm_md5(filepath, start_sample, end_sample)
 
-        # ハッシュ計算用の byte 列
-        final_md5 = hashlib.md5(chunk_float.tobytes()).hexdigest()
-        if sr_read != 44100:
-            audio_44100 = soxr.resample(chunk_float, sr_read, 44100)
+
+def decode_slice_soundfile_pcm_md5(filepath: str, start_sample: int, end_sample: int) -> tuple[np.ndarray, str]:
+    """soundfile フォールバック時に元の整数 PCM バイト順（16/24/32-bit LE）で MD5 を算出し 44.1kHz float32 へ変換する。"""
+    import soundfile as sf
+
+    with sf.SoundFile(filepath) as f:
+        total = len(f)
+        actual_start = max(0, min(start_sample, total))
+        actual_end = max(actual_start, min(end_sample, total))
+        f.seek(actual_start)
+        frames = actual_end - actual_start
+        sr_read = f.samplerate
+        subtype = (f.subtype or "").upper()
+
+        if subtype == "PCM_16":
+            raw_int = f.read(frames=frames, dtype="int16", always_2d=True)
+            pcm_bytes = np.ascontiguousarray(raw_int, dtype="<i2").tobytes()
+            chunk_float = raw_int.astype(np.float32) / 32768.0
+        elif subtype == "PCM_24":
+            # libsndfile は 24-bit PCM を int32 の上位 3 バイト（little-endian の byte 1..3）へ左詰め格納する
+            raw_int32 = f.read(frames=frames, dtype="int32", always_2d=True)
+            le32 = np.ascontiguousarray(raw_int32, dtype="<i4")
+            pcm_bytes = le32.view(np.uint8).reshape(-1, 4)[:, 1:4].tobytes()
+            chunk_float = raw_int32.astype(np.float32) / 2147483648.0
+        elif subtype == "PCM_32":
+            raw_int32 = f.read(frames=frames, dtype="int32", always_2d=True)
+            pcm_bytes = np.ascontiguousarray(raw_int32, dtype="<i4").tobytes()
+            chunk_float = raw_int32.astype(np.float32) / 2147483648.0
         else:
-            audio_44100 = chunk_float
-        return audio_44100, final_md5
+            chunk_float = f.read(frames=frames, dtype="float32", always_2d=True)
+            pcm_bytes = np.ascontiguousarray(chunk_float, dtype="<f4").tobytes()
+
+    final_md5 = hashlib.md5(pcm_bytes).hexdigest()
+    if sr_read != 44100:
+        audio_44100 = soxr.resample(chunk_float, sr_read, 44100)
+    else:
+        audio_44100 = chunk_float
+    return audio_44100, final_md5

@@ -303,15 +303,22 @@ def main():
                     meta JSON,
                     features JSON,
                     predictions JSON,
+                    harmonics JSON,
                     failed_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
             """)
-            
-            # Re-read or just dump the objects
+            try:
+                dlq_cur.execute("ALTER TABLE failed_payloads ADD COLUMN harmonics JSON")
+            except sqlite3.OperationalError:
+                pass
+
+            harmonics_serialized = (
+                json.dumps(harmonics) if isinstance(harmonics, dict) else harmonics
+            )
             dlq_cur.execute("""
                 INSERT OR REPLACE INTO failed_payloads (
-                    audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    audio_hash, filepath, filename, track_number, album_artist, album, artist, title, meta, features, predictions, harmonics
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 args.track_hash,
                 args.flac_path,
@@ -323,7 +330,8 @@ def main():
                 title,
                 json.dumps(meta) if isinstance(meta, dict) else meta,
                 json.dumps(features) if isinstance(features, dict) else features,
-                json.dumps(predictions) if isinstance(predictions, dict) else predictions
+                json.dumps(predictions) if isinstance(predictions, dict) else predictions,
+                harmonics_serialized,
             ))
             dlq_conn.commit()
             dlq_conn.close()
