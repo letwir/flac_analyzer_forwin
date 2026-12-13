@@ -74,6 +74,11 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 	if retryDelay <= 0 {
 		retryDelay = 20
 	}
+	// Bound per-pass deferrals so persistent resource exhaustion cannot trap
+	// taskFeeder in an unbounded spin loop and starve post-loop idle trimming.
+	maxDeferredPerPass := max(readyWorkers, 4)
+	deferredCount := 0
+	gatekeeperBlocked := false
 	for readyWorkers > 0 {
 		if d.taskFeederCtx.Err() != nil {
 			break
@@ -118,8 +123,16 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 			if errors.Is(err, ErrPermanentBudgetExcess) {
 				_ = d.db.UpdateStatus(task.FlacPath, task.TrackNumber, state.StatusFailed, err.Error())
 				d.telemetry().RecordTaskOutcome(metrics.TaskOutcomeError)
-			} else {
-				d.parkTaskForAdmission(task, err)
+				continue
+			}
+			d.parkTaskForAdmission(task, err)
+			if errors.Is(err, ErrGatekeeperNoGo) {
+				gatekeeperBlocked = true
+				break
+			}
+			deferredCount++
+			if deferredCount >= maxDeferredPerPass {
+				break
 			}
 			continue
 		}
@@ -127,6 +140,14 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 			if err := d.recheckTaskAdmissionBeforeDispatch(task, lease); err != nil {
 				d.releaseUnstartedTaskAdmission(task)
 				d.parkTaskForAdmission(task, err)
+				if errors.Is(err, ErrGatekeeperNoGo) {
+					gatekeeperBlocked = true
+					break
+				}
+				deferredCount++
+				if deferredCount >= maxDeferredPerPass {
+					break
+				}
 				continue
 			}
 		}
@@ -140,6 +161,11 @@ func (d *Dispatcher) fillTaskQueue(readyWorkers int) int {
 		}
 	}
 	d.refreshQueueLengthMetric()
+	if gatekeeperBlocked && d.gpuDaemonPool != nil {
+		// Evict any idle GPU feature daemon immediately on Gatekeeper NOGO so
+		// resident CUDA allocations cannot deadlock admission waiting for VRAM.
+		d.gpuDaemonPool.TrimIdle(0)
+	}
 	if len(d.taskQueue) == 0 && atomic.LoadInt32(&d.activeTaskCount) == 0 {
 		if d.cpuDaemonPool != nil {
 			d.cpuDaemonPool.TrimIdle(1)

@@ -62,6 +62,7 @@ var (
 	ErrAdmissionUnavailable  = errors.New("admission resources unavailable")
 	ErrInvalidAdmissionPlan  = errors.New("invalid admission plan")
 	ErrPermanentBudgetExcess = errors.New("task resource requirements exceed total node capacity")
+	ErrGatekeeperNoGo        = errors.New("gatekeeper NOGO")
 )
 
 type admissionLeaseState struct {
@@ -465,7 +466,7 @@ func (d *Dispatcher) admissionPlanForTask(task TaskPayload) (taskAdmissionPlan, 
 		RetryDelay:          retryDelay,
 	})
 	if !decision.IsGo {
-		return taskAdmissionPlan{}, fmt.Errorf("gatekeeper NOGO: %s", decision.Reason)
+		return taskAdmissionPlan{}, fmt.Errorf("%w: %s", ErrGatekeeperNoGo, decision.Reason)
 	}
 
 	d.admissionMu.Lock()
@@ -616,7 +617,7 @@ func (d *Dispatcher) recheckTaskAdmissionBeforeDispatch(task TaskPayload, lease 
 		RetryDelay:          secondsToDuration(cfg.GatekeeperRetryDelaySec),
 	})
 	if !decision.IsGo {
-		return fmt.Errorf("last-mile admission NOGO: %s", decision.Reason)
+		return fmt.Errorf("last-mile admission %w: %s", ErrGatekeeperNoGo, decision.Reason)
 	}
 	// GlobalMemoryStatusEx.AvailPhys already reflects current shared-GPU memory use.
 	// Do not subtract SharedUsedBytes or active reservations from it a second time.
